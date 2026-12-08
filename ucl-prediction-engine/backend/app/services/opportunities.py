@@ -178,5 +178,11 @@ def opportunities(pred: dict, names: tuple[str, str], odds: dict | None, conf: d
             "NO BET: ningún mercado con cuota verificada muestra una ventaja que sobreviva a la incertidumbre del "
             "modelo, a la calidad de datos y a la estabilidad del backtest. Una probabilidad alta no implica valor."),
     }
+    ppx = g.get("postprocess") or {}
+    if ppx.get("uses_market") and (ppx.get("market_weight_1x2") or 0) < 0.1:
+        rec["explanation"] += (
+            " En el backtest (más de 14.000 partidos con cuotas de cierre) el mercado fue más preciso que el "
+            "modelo y combinarlos no lo mejoró, así que la probabilidad final de 1X2 y goles es esencialmente la "
+            "del mercado: las diferencias entre modelo y mercado se muestran como información, no como valor.")
     return {"markets": by_support, "recommendation": rec, "implied": imp,
             "odds_source": odds.get("source") + f" · {odds.get('provider')}" if odds else None}

@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import or_, select
 
-from ..config import EURO_SLUGS, UCL_SLUG, settings
+from ..config import EURO_SLUGS, EXTRA_LEAGUES, UCL_SLUG, settings
 from ..db import Appearance, Availability, Match, SessionLocal, Team, TeamMatchStats, Weather, utcnow
 from ..providers import api_football, espn, openmeteo, transfermarkt
 from ..providers.http import FetchError
@@ -164,8 +164,8 @@ def fetch_details(match_ids: list[str], force: bool = False) -> int:
         det = espn.parse_summary(js)
         with SessionLocal() as s:
             m = s.get(Match, mid)
-            if det.get("odds") and not m.completed:
-                m.odds = det["odds"]
+            if det.get("odds"):
+                m.odds = det["odds"]  # en partidos jugados: cuotas de cierre publicadas
             for tid, stats in det["teams"].items():
                 if m.completed and tid in (m.home_id, m.away_id):
                     goals = m.home_goals if tid == m.home_id else m.away_goals
@@ -208,6 +208,13 @@ def recent_matches_of_ucl_teams(limit_per_team: int = 20) -> list[str]:
             ids.extend(r for (r,) in s.execute(q))
         ids.extend(r for (r,) in s.execute(select(Match.id).where(Match.league == UCL_SLUG, Match.completed)))
     return list(dict.fromkeys(ids))
+
+
+def european_matches_since(since: datetime) -> list[str]:
+    with SessionLocal() as s:
+        return [r for (r,) in s.execute(select(Match.id).where(
+            Match.league.in_(["uefa.champions", "uefa.europa", "uefa.europa.conf"]),
+            Match.completed, Match.kickoff >= since))]
 
 
 def upcoming_ucl(days: int = 15) -> list[Match]:
@@ -369,10 +376,12 @@ def full_refresh(history: bool = True) -> dict:
         report["domestic_leagues"] = sorted(leagues)
         months = month_range(settings.history_from, now)
         n = 0
-        for lg in sorted(leagues | set(EURO_SLUGS) - {UCL_SLUG}):
+        for lg in sorted((leagues | set(EURO_SLUGS) | set(EXTRA_LEAGUES)) - {UCL_SLUG}):
             n += ingest_league_months(lg, months)
         report["other_events"] = n
         report["details"] = fetch_details(recent_matches_of_ucl_teams())
+        report["euro_odds_details"] = fetch_details(european_matches_since(datetime(2026, 1, 1)))
+        report["market_odds"] = ingest_market_odds()
     else:
         cur = f"{now.year:04d}{now.month:02d}"
         prev_dt = now.replace(day=1) - timedelta(days=1)
@@ -386,4 +395,43 @@ def full_refresh(history: bool = True) -> dict:
     report["weather"] = refresh_weather(up)
     report["injuries"] = refresh_injuries(up)
     report["finished_at"] = utcnow().isoformat()
+    return report
+
+
+def ingest_market_odds() -> dict:
+    """Cuotas de cierre históricas de ligas domésticas (football-data.co.uk) → Match.odds.
+    No sobrescribe cuotas de ESPN ya guardadas."""
+    import httpx
+
+    from ..providers import football_data
+    now = utcnow()
+    y0 = int(settings.history_from[:4])
+    seasons = list(range(y0, now.year + (1 if now.month >= 7 else 0)))
+    report = {}
+    with httpx.Client(timeout=40, follow_redirects=True, headers={"User-Agent": "ucl-prediction-engine/1.0"}) as client:
+        for league in football_data.LEAGUES:
+            with SessionLocal() as s:
+                rows = s.execute(select(Match.id, Match.kickoff, Match.home_id, Match.away_id, Match.odds)
+                                 .where(Match.league == league, Match.completed)).all()
+                if not rows:
+                    continue
+                names = {t.id: t.name for t in s.execute(select(Team)).scalars()}
+            try:
+                fd_rows = football_data.fetch_rows(league, seasons, client)
+            except httpx.HTTPError as e:
+                log.warning("football-data %s: %s", league, e)
+                continue
+            espn = [(r[0], r[1], r[2], r[3], names.get(r[2], ""), names.get(r[3], "")) for r in rows]
+            found = football_data.match_to_espn(fd_rows, espn)
+            n = 0
+            with SessionLocal() as s:
+                for mid, odds in found.items():
+                    m = s.get(Match, mid)
+                    if m.odds and (m.odds.get("source") or "").startswith("ESPN"):
+                        continue
+                    m.odds = odds
+                    n += 1
+                s.commit()
+            report[league] = {"espn_matches": len(rows), "source_rows": len(fd_rows), "matched": len(found), "stored": n}
+            log.info("odds %s: %s", league, report[league])
     return report

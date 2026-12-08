@@ -22,11 +22,12 @@ def main() -> None:
     p_ing = sub.add_parser("ingest")
     p_ing.add_argument("--quick", action="store_true")
     p_bt = sub.add_parser("backtest")
-    p_bt.add_argument("--val-start", default="2025-01-01")
+    p_bt.add_argument("--val-start", default="2022-09-01")
     p_bt.add_argument("--val-end", default="2025-12-31")
     p_bt.add_argument("--test-start", default="2026-01-01")
     p_bt.add_argument("--step-weeks", type=int, default=2)
     sub.add_parser("predict")
+    sub.add_parser("odds")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     init_db()
@@ -40,9 +41,13 @@ def main() -> None:
             datetime.fromisoformat(args.val_start), datetime.fromisoformat(args.val_end),
             datetime.fromisoformat(args.test_start), step_weeks=args.step_weeks)
         t = res["test"]
-        print(json.dumps({k: t.get(k) for k in ("n", "period", "result_1x2", "over_2_5", "btts",
-                                                "corners_total_mae", "sot_total_mae", "possession_mae",
-                                                "vs_market")}, indent=2, default=str))
+        print(json.dumps({"postprocess": res["postprocess"], "europe": t.get("variants_europe"),
+                          "domestic": t.get("variants_domestic"),
+                          **{k: t.get(k) for k in ("n", "corners_total_mae", "sot_total_mae", "possession_mae")}},
+                         indent=2, default=str))
+    elif args.cmd == "odds":
+        from .services.ingest import ingest_market_odds
+        print(json.dumps(ingest_market_odds(), indent=2))
     elif args.cmd == "predict":
         from .services.predictions import refresh_predictions
         print(json.dumps(refresh_predictions("cli"), indent=2, default=str))

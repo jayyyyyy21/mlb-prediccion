@@ -19,6 +19,64 @@ function MetricRow({ label, m, b, lower = true, d = 4 }: { label: string; m?: nu
   );
 }
 
+function VariantRows({ v, k }: { v: Any; k: string }) {
+  if (!v) return null;
+  const rows: [string, string][] = [["model", "Modelo sin ajustar"], ["calibrated", "Modelo recalibrado"], ["market", "Mercado (cuotas de cierre)"], ["blend", "Final: modelo + mercado"]];
+  const best = Math.min(...rows.map(([r]) => v[r]?.[k] ?? Infinity));
+  return (
+    <>
+      {rows.filter(([r]) => v[r]).map(([r, l]) => (
+        <tr key={r}><td>{l}</td><td style={{ color: v[r][k] === best ? "var(--good)" : undefined }}><b>{num(v[r][k], 4)}</b></td>
+          <td>{num(v[r].brier, 4)}</td><td>{num(v[r].rps, 4)}</td></tr>
+      ))}
+    </>
+  );
+}
+
+function MarketPanel({ t, pp }: { t: Any; pp: Any }) {
+  const e = t.variants_europe;
+  const d = t.variants_domestic;
+  return (
+    <div className="panel mb">
+      <h3>Modelo frente al mercado (periodo de prueba)</h3>
+      <div className="grid g2">
+        <div className="table-wrap">
+          <div className="muted small mb">Competiciones europeas con cuotas (n = {e["1x2_with_odds"]?.n ?? 0})</div>
+          {e["1x2_with_odds"] ? (
+            <table><thead><tr><th>1X2</th><th>Log loss</th><th>Brier</th><th>RPS</th></tr></thead>
+              <tbody><VariantRows v={e["1x2_with_odds"]} k="log_loss" /></tbody></table>
+          ) : <div className="muted small">Sin cuotas en el periodo.</div>}
+          <div className="muted small mt mb">Todos los partidos europeos de prueba (n = {e.n})</div>
+          <table><thead><tr><th>1X2</th><th>Log loss</th><th>Brier</th><th>RPS</th></tr></thead>
+            <tbody><VariantRows v={e["1x2"]} k="log_loss" /></tbody></table>
+        </div>
+        <div className="table-wrap">
+          <div className="muted small mb">Ligas domésticas con cuotas de cierre (n = {d?.["1x2_with_odds"]?.n ?? 0})</div>
+          {d?.["1x2_with_odds"] && (
+            <table><thead><tr><th>1X2</th><th>Log loss</th><th>Brier</th><th>RPS</th></tr></thead>
+              <tbody><VariantRows v={d["1x2_with_odds"]} k="log_loss" /></tbody></table>
+          )}
+          <div className="muted small mt mb">Más de 2,5 goles · log loss (Europa / con cuotas)</div>
+          <table><tbody>
+            <tr><td>Modelo sin ajustar</td><td>{num(e.over_2_5?.model, 4)}</td><td>{num(e.over_2_5_with_odds?.model, 4)}</td></tr>
+            <tr><td>Modelo recalibrado</td><td>{num(e.over_2_5?.calibrated, 4)}</td><td>{num(e.over_2_5_with_odds?.calibrated, 4)}</td></tr>
+            {e.over_2_5_with_odds && <tr><td>Mercado</td><td>—</td><td>{num(e.over_2_5_with_odds.market, 4)}</td></tr>}
+            {e.over_2_5_with_odds && <tr><td>Final</td><td>—</td><td>{num(e.over_2_5_with_odds.blend, 4)}</td></tr>}
+          </tbody></table>
+        </div>
+      </div>
+      {pp && (
+        <div className="dim small mt">
+          Ajustes elegidos en validación: recalibración 1X2 a = {num(pp.cal_1x2?.[0], 2)} (a &gt; 1 = el modelo era demasiado prudente),
+          ajuste de empate b = {num(pp.cal_1x2?.[1], 2)}; peso del modelo frente al mercado = {pp.market_weight_1x2 != null ? num(pp.market_weight_1x2, 2) : "n/d"}
+          {pp.market_weight_n ? ` (estimado con ${pp.market_weight_n.toLocaleString("es-ES")} partidos con cuotas)` : ""}. Calibración ECE 1X2 en prueba:
+          {" "}{num(e.ece_1x2?.model * 100, 1)}% → {num(e.ece_1x2?.calibrated * 100, 1)}%.
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function Validation() {
   const st = useAsync(() => api.backtest(), []);
   if (st.loading) return <Loading />;
@@ -38,6 +96,8 @@ export default function Validation() {
         <div className="bigprob"><div className="v">{num(t.result_1x2.model.log_loss, 3)}</div><div className="l">Log loss 1X2</div><div className="b">referencia {num(t.result_1x2.baseline.log_loss, 3)}</div></div>
         <div className="bigprob"><div className="v">{num(t.result_1x2.ece * 100, 1)}%</div><div className="l">Error de calibración (ECE)</div><div className="b">acierto del favorito: {num(t.result_1x2.accuracy_argmax * 100, 1)}%</div></div>
       </div>
+
+      {t.variants_europe && <MarketPanel t={t} pp={bt.postprocess} />}
 
       <div className="grid g2">
         <div className="panel table-wrap">

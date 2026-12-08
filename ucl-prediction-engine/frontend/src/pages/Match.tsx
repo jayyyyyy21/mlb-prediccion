@@ -86,6 +86,20 @@ function PredictionTab({ p }: { p: PredictionPayload }) {
           <div className="bigprob"><div className="v" style={{ color: "var(--away)" }}>{pct(g.away_win)}</div><div className="l">Victoria {an}</div><div className="b">banda p10–p90: {pct(b.away_win[0])}–{pct(b.away_win[1])}</div></div>
         </div>
         <ProbBar h={g.home_win} d={g.draw} a={g.away_win} labels={[hn, "Empate", an]} />
+        {g.model_raw && (
+          <div className="table-wrap mt">
+            <table>
+              <thead><tr><th>Fuente</th><th>{hn}</th><th>Empate</th><th>{an}</th><th>Más de 2.5</th></tr></thead>
+              <tbody>
+                <tr><td>Modelo (sin ajustar)</td><td>{pct(g.model_raw.home_win, 1)}</td><td>{pct(g.model_raw.draw, 1)}</td><td>{pct(g.model_raw.away_win, 1)}</td><td>{pct(g.model_raw.over_2_5, 1)}</td></tr>
+                {g.model_calibrated && <tr><td>Modelo recalibrado</td><td>{pct(g.model_calibrated.home_win, 1)}</td><td>{pct(g.model_calibrated.draw, 1)}</td><td>{pct(g.model_calibrated.away_win, 1)}</td><td>{pct(g.model_calibrated.over_2_5, 1)}</td></tr>}
+                {g.market && <tr><td>Mercado (sin margen)<div className="dim small">{g.market.source}</div></td><td>{pct(g.market.home_win, 1)}</td><td>{pct(g.market.draw, 1)}</td><td>{pct(g.market.away_win, 1)}</td><td>{g.market.over_2_5 != null ? pct(g.market.over_2_5, 1) : "—"}</td></tr>}
+                <tr><td><b>Final</b></td><td><b>{pct(g.home_win, 1)}</b></td><td><b>{pct(g.draw, 1)}</b></td><td><b>{pct(g.away_win, 1)}</b></td><td><b>{pct(g.over_2_5, 1)}</b></td></tr>
+              </tbody>
+            </table>
+            {g.postprocess?.note && <div className="dim small mt-s">{g.postprocess.note} La recalibración y el peso se eligieron en validación y se comprobaron en un periodo de prueba posterior (ver «Validación del modelo»).</div>}
+          </div>
+        )}
         <div className="dim small mt-s">
           Las bandas reflejan la incertidumbre de los parámetros del modelo (aproximación de Laplace), no la aleatoriedad del partido.
         </div>

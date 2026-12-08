@@ -138,6 +138,62 @@ def _trigger_reason(prev: dict | None, new: dict) -> str:
     return ", ".join(r) or "nuevos datos de partidos / reajuste del modelo"
 
 
+def postprocess(pred: dict, odds: dict | None) -> None:
+    """Recalibración + combinación con el mercado (parámetros elegidos en validación).
+    Conserva las probabilidades del modelo solo, del modelo recalibrado y del mercado."""
+    from ..models import calibration as cal
+    params = modeling.get_state("postprocess")
+    g = pred["goals"]
+    g["model_raw"] = {k: g[k] for k in ("home_win", "draw", "away_win", "over_2_5", "btts")}
+    if not params:
+        g["postprocess"] = {"applied": False}
+        return
+    pp = cal.PostProcessor(params)
+    mkt = mo25 = None
+    other_line = None  # (clave, prob. mercado) para líneas de goles distintas de 2,5
+    if odds and odds.get("home") and odds.get("draw") and odds.get("away"):
+        inv = [1 / odds["home"], 1 / odds["draw"], 1 / odds["away"]]
+        mkt = [x / sum(inv) for x in inv]
+        if odds.get("total_line") and odds.get("over") and odds.get("under"):
+            p_over = (1 / odds["over"]) / (1 / odds["over"] + 1 / odds["under"])
+            if odds["total_line"] == 2.5:
+                mo25 = p_over
+            elif odds["total_line"] in (1.5, 3.5):
+                other_line = (f"over_{str(odds['total_line']).replace('.', '_')}", p_over)
+    raw = [g["home_win"], g["draw"], g["away_win"]]
+    calp = pp.one_x_two(raw, None)
+    final = pp.one_x_two(raw, mkt)
+    o25 = pp.over_2_5(g["over_2_5"], mo25)
+    btts = pp.btts_p(g["btts"])
+    g["model_calibrated"] = {"home_win": calp[0], "draw": calp[1], "away_win": calp[2],
+                             "over_2_5": pp.over_2_5(g["over_2_5"], None), "btts": btts}
+    g["market"] = ({"home_win": mkt[0], "draw": mkt[1], "away_win": mkt[2], "over_2_5": mo25,
+                    "source": f"{odds.get('source')} · {odds.get('provider')}"} if mkt else None)
+    new = {"home_win": final[0], "draw": final[1], "away_win": final[2], "over_2_5": o25, "btts": btts}
+    w_tot = params.get("market_weight_over_2_5")
+    if other_line and w_tot is not None:
+        # Misma combinación validada para 2,5 aplicada a la línea que publica la casa (1,5 o 3,5)
+        key, pk = other_line
+        g["model_raw"][key] = g[key]
+        new[key] = cal.pool_binary(g[key], pk, w_tot)
+    bands = g["bands_p10_p90"]
+    for k, v in new.items():
+        d = v - g[k]
+        if k in bands:
+            bands[k] = [min(max(bands[k][0] + d, 0.0), 1.0), min(max(bands[k][1] + d, 0.0), 1.0)]
+        g[k] = v
+    g["postprocess"] = {
+        "applied": True,
+        "calibration_1x2": params.get("cal_1x2"),
+        "market_weight_1x2": params.get("market_weight_1x2") if mkt else None,
+        "market_weight_over_2_5": params.get("market_weight_over_2_5") if mo25 is not None else None,
+        "uses_market": mkt is not None,
+        "note": ("Probabilidad final = modelo recalibrado combinado con el mercado (peso del modelo "
+                 f"{params.get('market_weight_1x2', 1):.2f})." if mkt else
+                 "Sin cuotas para este partido: probabilidad final = modelo recalibrado."),
+    }
+
+
 def build_prediction(match_id: str, persist: bool = True, force: bool = False) -> dict:
     eng = modeling.get_engine()
     with SessionLocal() as s:
@@ -155,6 +211,7 @@ def build_prediction(match_id: str, persist: bool = True, force: bool = False) -
     pred = eng.predict(m.home_id, m.away_id, m.kickoff, neutral=m.neutral,
                        adjust={"home_attack": av_h["attack_multiplier"], "away_attack": av_a["attack_multiplier"]},
                        n_sims=settings.mc_iterations, rest_home=rh, rest_away=ra, league=m.league)
+    postprocess(pred, m.odds)
     prof_h = team_profile(eng, m.home_id, before)
     prof_a = team_profile(eng, m.away_id, before)
     pop = tactics.population(eng, ucl_teams, before)

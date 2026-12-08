@@ -37,17 +37,28 @@ def client() -> HttpClient:
     return _client
 
 
+# Dominios en inglés con la misma estructura; algunos bloquean ciertas IP con captcha (HTTP 405).
+DOMAINS = ["https://www.transfermarkt.com", "https://www.transfermarkt.us"]
+
+
 def _get_html(url: str) -> str:
-    c = client()
+    """Descarga `url` (ruta absoluta o relativa a BASE) probando los dominios alternativos."""
     import time
-    wait = c.min_interval - (time.monotonic() - c._last)
-    if wait > 0:
-        time.sleep(wait)
-    c._last = time.monotonic()
-    r = c.client.get(url)
-    c._record(url, r.status_code, r.status_code == 200, None if r.status_code == 200 else f"HTTP {r.status_code}")
-    r.raise_for_status()
-    return r.text
+    c = client()
+    path = url.replace(BASE, "") if url.startswith(BASE) else url
+    last_status = None
+    for dom in DOMAINS:
+        full = dom + path
+        wait = c.min_interval - (time.monotonic() - c._last)
+        if wait > 0:
+            time.sleep(wait)
+        c._last = time.monotonic()
+        r = c.client.get(full)
+        c._record(full, r.status_code, r.status_code == 200, None if r.status_code == 200 else f"HTTP {r.status_code}")
+        if r.status_code == 200:
+            return r.text
+        last_status = r.status_code
+    raise RuntimeError(f"Transfermarkt no accesible (HTTP {last_status}) para {path}")
 
 
 @dataclass
@@ -71,9 +82,27 @@ def norm(s: str) -> str:
     return " ".join(w for w in s.split() if w not in stop)
 
 
+# Clubes de la fase de liga 2026-27 (ids verificados en transfermarkt.com el 03/11/2026).
+# Se usan si la página de participantes no es accesible; el slug de la URL es indiferente.
+KNOWN_UCL = {2026: [
+    ("2441", "AEK Athens"), ("12", "AS Roma"), ("11", "Arsenal FC"), ("405", "Aston Villa"),
+    ("13", "Atlético de Madrid"), ("16", "Borussia Dortmund"), ("2282", "Club Brugge KV"), ("1047", "Como 1907"),
+    ("131", "FC Barcelona"), ("27", "FC Bayern Munich"), ("720", "FC Porto"), ("501", "FK Bodø/Glimt"),
+    ("36", "Fenerbahce"), ("234", "Feyenoord Rotterdam"), ("141", "Galatasaray"), ("46", "Inter Milan"),
+    ("413", "LASK"), ("1082", "LOSC Lille"), ("31", "Liverpool FC"), ("281", "Manchester City"),
+    ("985", "Manchester United"), ("383", "PSV Eindhoven"), ("583", "Paris Saint-Germain"), ("23826", "RB Leipzig"),
+    ("826", "RC Lens"), ("150", "Real Betis Balompié"), ("418", "Real Madrid"), ("62", "SK Slavia Prague"),
+    ("6195", "SSC Napoli"), ("63993", "Sabah FK"), ("660", "Shakhtar Donetsk"), ("540", "Slovan Bratislava"),
+    ("336", "Sporting CP"), ("79", "VfB Stuttgart"), ("239", "Viking FK"), ("1050", "Villarreal CF"),
+]}
+
+
 def participants(season_start: int) -> list[dict]:
     """Los clubes de la fase de liga UCL con su id y slug de Transfermarkt."""
-    s = _get_html(f"{BASE}/uefa-champions-league/teilnehmer/pokalwettbewerb/CL/saison_id/{season_start}")
+    try:
+        s = _get_html(f"{BASE}/uefa-champions-league/teilnehmer/pokalwettbewerb/CL/saison_id/{season_start}")
+    except RuntimeError:
+        return [{"tm_id": i, "slug": "club", "name": n} for i, n in KNOWN_UCL.get(season_start, [])]
     found: dict[str, dict] = {}
     for m in re.finditer(r'<a[^>]+href="/([^"/]+)/[a-z]+/verein/(\d+)[^"]*"[^>]*>', s):
         tag = m.group(0)

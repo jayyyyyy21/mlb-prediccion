@@ -11,7 +11,7 @@ from .dataset import Row, XgProxy, comp_covariates, rest_days, short_rest, team_
 from .distributions import count_pmf, fit_rho, goal_markets, sample_counts, score_matrix
 from .strength import Obs, StrengthModel
 
-MODEL_VERSION = "ucl-engine-1.1"
+MODEL_VERSION = "ucl-engine-1.2"
 N_COV = 4  # descanso corto (atacante), descanso corto (defensor), competición europea, fase previa europea
 COV_NAMES = ["Descanso corto (≤3 días) del equipo", "Descanso corto del rival",
              "Partido de competición europea", "Fase previa europea"]

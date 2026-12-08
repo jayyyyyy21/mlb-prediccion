@@ -169,3 +169,37 @@ def test_transfermarkt_parser_and_status():
     assert status_for_match(ab[4], d) is None         # sanción de liga: no aplica en UCL
     merged = {m["player"]: m for m in merge_for_match(ab, d)}
     assert set(merged) == {"Ana", "Bea", "Cris"} and "No eligibility" in merged["Ana"]["reason"]
+
+
+def test_calibration_and_pool():
+    from app.models import calibration as cal
+    rng = np.random.default_rng(3)
+    # Modelo demasiado prudente: las probabilidades verdaderas son más extremas
+    true = rng.dirichlet([2, 1.2, 2], size=6000)
+    y = np.array([rng.choice(3, p=t) for t in true])
+    timid = true ** 0.6
+    timid /= timid.sum(axis=1, keepdims=True)
+    a, b = cal.fit_1x2(timid, y)
+    assert a > 1.3  # aprende a ser más decidido
+    fixed = np.array([cal.apply_1x2(p, a, b) for p in timid])
+    assert cal.logloss_1x2(fixed, y) < cal.logloss_1x2(timid, y)
+    # Mercado = verdad; modelo = ruido → el peso del modelo debe ser bajo
+    noise = rng.dirichlet([1, 1, 1], size=6000)
+    w = cal.fit_pool(noise, true, y)
+    assert w < 0.2
+    assert sum(cal.pool([0.5, 0.3, 0.2], [0.6, 0.25, 0.15], 0.5)) == pytest.approx(1.0)
+    pa, pb = cal.fit_platt(np.full(4000, 0.5), (rng.random(4000) < 0.7).astype(float))
+    assert cal.apply_platt(0.5, pa, pb) == pytest.approx(0.7, abs=0.03)
+
+
+def test_football_data_matching():
+    from datetime import datetime as dt
+    from app.providers.football_data import match_to_espn
+    espn = [("m1", dt(2024, 8, 16, 19), "360", "370", "Manchester United", "Fulham"),
+            ("m2", dt(2024, 8, 17, 14), "1068", "83", "Atlético Madrid", "Barcelona"),
+            ("m3", dt(2024, 8, 24, 14), "370", "360", "Fulham", "Manchester United")]
+    rows = [{"date": dt(2024, 8, 16), "home": "Man United", "away": "Fulham", "odds": {"home": 1.6}},
+            {"date": dt(2024, 8, 17), "home": "Ath Madrid", "away": "Barcelona", "odds": {"home": 2.9}},
+            {"date": dt(2024, 8, 24), "home": "Fulham", "away": "Man United", "odds": {"home": 3.1}}]
+    out = match_to_espn(rows, espn)
+    assert out == {"m1": {"home": 1.6}, "m2": {"home": 2.9}, "m3": {"home": 3.1}}

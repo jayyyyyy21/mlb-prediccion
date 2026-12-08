@@ -1,6 +1,6 @@
-import React from "react";
+import React, { useEffect } from "react";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter, MemoryRouter, NavLink, Route, Routes, Link } from "react-router-dom";
+import { BrowserRouter, MemoryRouter, NavLink, Route, Routes, Link, useLocation } from "react-router-dom";
 import { STATIC, api } from "./api";
 import { useAsync } from "./components/ui";
 import "./styles.css";
@@ -25,9 +25,18 @@ function SnapshotBanner() {
   );
 }
 
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+  return null;
+}
+
 function App() {
   return (
     <Router>
+      <ScrollToTop />
       {STATIC && <SnapshotBanner />}
       <header className="topbar">
         <div className="container">

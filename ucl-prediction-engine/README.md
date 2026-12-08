@@ -37,7 +37,7 @@ docker compose exec app python -m app.cli predict
 cd ucl-prediction-engine/backend
 pip install -r requirements.txt
 cp .env.example .env              # edita DATABASE_URL / API_FOOTBALL_KEY / ADMIN_TOKEN
-python -m app.cli ingest          # descarga histórico desde HISTORY_FROM (2024-08)
+python -m app.cli ingest          # descarga histórico desde HISTORY_FROM (2021-08) y cuotas de cierre
 python -m app.cli backtest        # elige hiperparámetros en validación y evalúa en prueba
 python -m app.cli predict         # pronósticos de los próximos 60 días
 uvicorn app.main:app --port 8000
@@ -57,6 +57,7 @@ pronósticos; también `POST /api/admin/refresh` con cabecera `X-Admin-Token`.
 |---|---|---|
 | ESPN (`site.api.espn.com`, sin clave) | Conectada | Calendario UCL, resultados, tiros, tiros a puerta, córners, posesión, faltas; boxscore detallado (pases, centros, balones largos, entradas, intercepciones, despejes); formaciones; alineaciones por partido; cuotas publicadas (DraftKings). Ligas: las domésticas de los 36 equipos que cubre ESPN + UEL, UECL y fases previas. |
 | Open-Meteo (sin clave) | Conectada | Temperatura, lluvia, viento y altitud del estadio. |
+| football-data.co.uk (CSV públicos) | Conectada | Cuotas de cierre históricas (preferente Pinnacle) de 15 ligas domésticas desde 2021: ~23.500 partidos emparejados con ESPN. Se usan para medir el modelo contra el mercado, estimar la combinación modelo + mercado y la recalibración. |
 | Transfermarkt (páginas públicas, sin clave) | Conectada | Lesiones (motivo, desde, regreso previsto), sanciones con la competición a la que aplican y jugadores no inscritos en la lista UCL. Se descarga como mucho cada 6 h, con pausas entre peticiones. Son bajas *reportadas*, no partes médicos oficiales. |
 | API-Football (api-sports.io) | Opcional (`API_FOOTBALL_KEY`) | Segunda fuente de lesiones y sanciones. |
 | xG real (Opta / StatsBomb / Understat / FBref) | **No conectado** | Requieren licencia o bloquean el acceso automatizado. Se usa un **xG‑proxy** basado en tiros a puerta y se etiqueta como tal. |
@@ -87,7 +88,12 @@ esos partidos conservan el resultado pero sus estadísticas se descartan.
    la lesión es larga; «Duda» si no hay fecha o el regreso es justo antes (cuenta al 50%); las sanciones de
    otras competiciones no aplican en Champions. Multiplicador ofensivo según la cuota de goles+asistencias y tiros del jugador ausente
    (supuesto explícito: el sustituto recupera el 50%). Rumores nunca alteran el modelo.
-9. **Ajuste táctico por estilo** (rendimiento frente a rivales de perfil de posesión similar, encogido):
+9. **Recalibración** (elegida en validación): 1X2 con q ∝ p^a·e^(b·empate); más de 2,5 y ambos marcan con
+   Platt. Corrige que el modelo bruto sea demasiado prudente con los favoritos.
+10. **Combinación con el mercado**: q ∝ p_modelo^w · p_mercado^(1−w), con w estimado en validación con los
+    partidos que tienen cuotas de cierre. Si un partido no tiene cuotas, se usa el modelo recalibrado.
+    La app muestra siempre las cuatro versiones: modelo, recalibrado, mercado y final.
+11. **Ajuste táctico por estilo** (rendimiento frente a rivales de perfil de posesión similar, encogido):
    solo se activa si mejora la validación.
 
 ### Validación
@@ -97,21 +103,27 @@ hiperparámetros elegidos en **validación (2025)**, métricas reportadas en **p
 Log loss, Brier, RPS, calibración (ECE y gráficas) y MAE, contra una referencia ingenua y contra el
 mercado cuando hay cuotas verificadas. Resultados en la pantalla **Validación del modelo**.
 
-Resultado del backtest ejecutado el 03/11/2026 (prueba: 351 partidos de UCL/UEL/UECL, 20/01/2026 → 22/10/2026):
+Resultado del backtest ejecutado el 08/12/2026 (validación: 09/2022 → 12/2025; prueba: 459 partidos de
+UCL/UEL/UECL, 20/01/2026 → 26/11/2026, no usados para elegir nada). Log loss 1X2 (menor = mejor):
 
-| Mercado | Modelo | Referencia ingenua |
+| | Europa con cuotas (455) | Ligas domésticas con cuotas (3.752) |
 |---|---|---|
-| 1X2 · log loss / Brier / RPS | **0,919 / 0,542 / 0,200** | 1,018 / 0,615 / 0,237 |
-| 1X2 · error de calibración (ECE) | 4,1 % | — |
-| Más de 2,5 goles · log loss | **0,660** | 0,674 |
-| Ambos marcan · log loss | 0,693 | **0,690** (el modelo no mejora → mercado marcado como inestable) |
-| Córners +9,5 · log loss | **0,680** | 0,688 |
-| Tiros a puerta +8,5 · log loss | **0,654** | 0,668 |
-| Posesión · MAE | **6,9 pp** | 9,0 pp |
+| Modelo sin ajustar | 0,920 | 0,987 |
+| Modelo recalibrado | 0,911 | 0,987 |
+| **Mercado (cuotas de cierre)** | **0,893** | **0,968** |
+| Final (modelo + mercado) | 0,893 | 0,968 |
+| Referencia ingenua (frecuencias) | 1,019 (459 partidos) | — |
 
-Hiperparámetros elegidos en validación: vida media 400 días, peso del xG‑proxy 0,5, λ equipo 4,
-λ conteos 20, peso del modelo en el total de córners/tiros 0,25. El ajuste táctico por estilo **no**
-mejoró la validación y está desactivado. No hay suficientes cuotas históricas para compararse con el mercado.
+- La recalibración mejora el modelo en Europa (0,923 → 0,914 en los 459 partidos; error de calibración
+  4,9 % → 3,2 %).
+- El mercado de cierre es más preciso que el modelo. En validación (14.327 partidos con cuotas) el peso
+  óptimo del modelo en la combinación fue prácticamente 0, así que cuando hay cuotas la probabilidad final de
+  1X2 y goles es la del mercado y el detector de oportunidades devuelve NO BET. El modelo se sigue mostrando
+  como estimación independiente.
+- Ampliar el historial de 2024 a 2021 no mejoró la prueba (0,919 → 0,923 en 1X2, dentro del ruido); sirvió
+  para validar con tres temporadas y estimar la combinación con miles de partidos.
+- Córners +9,5 (0,680 vs 0,689), tiros a puerta +8,5 (0,650 vs 0,663) y posesión (MAE 6,8 vs 9,1 pp)
+  siguen superando a la referencia; ambos marcan queda igual que la referencia (0,690).
 
 ## API
 

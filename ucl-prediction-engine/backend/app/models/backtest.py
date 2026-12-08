@@ -46,7 +46,7 @@ def walk_forward(rows: list[Row], hyper: Hyper, start: datetime, end: datetime,
     for wk in weeks:
         eng = Engine(hyper=hyper).fit(rows, wk, compute_cov=False)
         # Referencia ingenua: frecuencias del entrenamiento (último año, competiciones europeas)
-        tr = [r for r in eng.rows if r.league in leagues and r.kickoff >= wk - timedelta(days=365)]
+        tr = [r for r in eng.rows if r.league in EVAL_LEAGUES and r.kickoff >= wk - timedelta(days=365)]
         base = _base_rates(tr)
         for r in by_week[wk]:
             p = eng.quick_predict(r.home, r.away, r.neutral,
@@ -73,7 +73,9 @@ def walk_forward(rows: list[Row], hyper: Hyper, start: datetime, end: datetime,
             if r.h.get("possession") is not None:
                 rec.update(poss_pred=p["poss_home"], poss_obs=r.h["possession"])
             if market and r.match_id in market:
-                rec["market"] = market[r.match_id]
+                rec["market"] = market[r.match_id]["1x2"]
+                rec["market_o25"] = market[r.match_id]["o25"]
+                rec["market_source"] = market[r.match_id]["source"]
             out.append(rec)
     return out
 
@@ -204,14 +206,34 @@ def onexTwo_subset(recs, key_p):
     return {"log_loss": ll / n, "brier": br / n}
 
 
+_ROWS: list[Row] = []
+
+
+def _eval_cfg(args):
+    h, val_start, val_end, step_weeks = args
+    import os
+    os.environ.setdefault("OMP_NUM_THREADS", "1")
+    return h, summarize(walk_forward(_ROWS, h, val_start, val_end, step_weeks=step_weeks))
+
+
+def eval_many(rows: list[Row], configs: list[Hyper], val_start: datetime, val_end: datetime,
+              step_weeks: int = 2, workers: int = 3) -> list[tuple[Hyper, dict]]:
+    """Evalúa varias configuraciones en paralelo (procesos)."""
+    global _ROWS
+    _ROWS = rows
+    import multiprocessing as mp
+    if workers <= 1:
+        return [_eval_cfg((h, val_start, val_end, step_weeks)) for h in configs]
+    with mp.get_context("fork").Pool(workers) as pool:
+        return pool.map(_eval_cfg, [(h, val_start, val_end, step_weeks) for h in configs])
+
+
 def tune(rows: list[Row], val_start: datetime, val_end: datetime, grid: list[Hyper],
          step_weeks: int = 2, log=print) -> tuple[Hyper, list[dict]]:
     """Elige hiperparámetros minimizando log loss 1X2 + O2.5 en el periodo de validación."""
     table = []
     best, best_score = None, float("inf")
-    for h in grid:
-        recs = walk_forward(rows, h, val_start, val_end, step_weeks=step_weeks)
-        s = summarize(recs)
+    for h, s in eval_many(rows, grid, val_start, val_end, step_weeks):
         score = s["result_1x2"]["model"]["log_loss"] + s["over_2_5"]["model"]["log_loss"]
         table.append({"hyper": h.as_dict(), "n": s["n"], "score": score,
                       "log_loss_1x2": s["result_1x2"]["model"]["log_loss"],
@@ -223,9 +245,8 @@ def tune(rows: list[Row], val_start: datetime, val_end: datetime, grid: list[Hyp
 
 
 DEFAULT_GRID = [
-    Hyper(half_life_days=hl, xg_blend=b, lam_team=lt)
-    for hl in (120, 240, 400) for b in (0.0, 0.5, 0.8) for lt in (4.0,)
-] + [Hyper(half_life_days=240, xg_blend=0.5, lam_team=lt) for lt in (1.0, 2.0, 8.0)]
+    Hyper(half_life_days=hl, xg_blend=b, lam_team=4.0) for hl in (240, 400, 700) for b in (0.5, 0.8)
+] + [Hyper(half_life_days=400, xg_blend=0.5, lam_team=8.0)]
 
 
 def with_style(h: Hyper) -> Hyper:
