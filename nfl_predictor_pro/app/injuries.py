@@ -166,13 +166,18 @@ class InjuryData:
         return "practica"
 
     def _recent_espn_designations(self, team: str, kickoff: datetime) -> bool:
-        """¿ESPN reporta Out/Doubtful/Questionable del equipo actualizados en los 6 días previos al partido?"""
+        """¿ESPN reporta Out/Doubtful/Questionable del equipo en los 6 días previos al partido?
+
+        No cuenta la lista de inactivos del día (últimas 12 h): ahí aparecen como
+        "Out" jugadores sanos que no se visten, no designaciones del reporte.
+        """
         e = self.espn
         if e.empty:
             return False
         e = e[(e["team"] == team) & e["status"].isin(["Out", "Doubtful", "Questionable"])]
         dates = pd.to_datetime(e["date"], utc=True, errors="coerce")
-        return bool((dates >= kickoff - pd.Timedelta(days=6)).any())
+        window = (dates >= kickoff - pd.Timedelta(days=6)) & (dates < kickoff - pd.Timedelta(hours=LATE_ACTIVE_HOURS))
+        return bool(window.any())
 
     def statuses(self, team: str, season: int, week: int, kickoff: datetime | None = None) -> pd.DataFrame:
         """Estado de cada jugador con designación (oficial o reportada)."""

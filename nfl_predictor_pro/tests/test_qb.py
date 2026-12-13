@@ -68,3 +68,13 @@ def test_late_updates_after_final_report():
     _apply_late_update(row, "Out", (ko - timedelta(days=5)).isoformat(), ko)  # dato viejo: no cambia
     _apply_late_update(row, "Active", (ko - timedelta(hours=30)).isoformat(), ko)  # no es lista del partido
     assert row["category"] == "cuestionable"
+
+
+def test_game_day_inactives_do_not_reopen_the_report():
+    from datetime import datetime, timedelta, timezone
+    from app.injuries import InjuryData
+    d = InjuryData.__new__(InjuryData)
+    ko = datetime.now(timezone.utc) + timedelta(minutes=40)
+    d.official = pd.DataFrame({"team": ["AAA"], "season": [2026], "week": [14], "report_status": [None]})
+    d.espn = pd.DataFrame({"team": ["AAA"], "status": ["Out"], "date": [(ko - timedelta(minutes=30)).isoformat()]})
+    assert d.report_stage("AAA", 2026, 14, ko) == "final"  # inactivo del día, no designación
