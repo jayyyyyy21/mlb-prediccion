@@ -1,0 +1,31 @@
+@import "tailwindcss";
+
+@theme {
+  --color-page: #0b0d12;
+  --color-surface: #151821;
+  --color-surface-2: #1c2030;
+  --color-line: #2a2f40;
+  --color-ink: #eef0f5;
+  --color-ink-2: #9aa1b2;
+  --color-ink-3: #6b7287;
+  --color-accent: #338ced;
+  --color-series-1: #338ced;
+  --color-series-2: #e76624;
+  --color-series-3: #00a888;
+  --color-good: #0aac23;
+  --color-good-text: #53c556;
+  --color-warning: #fbb315;
+  --color-serious: #f18a59;
+  --color-critical: #dc3c3d;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+html { color-scheme: dark; }
+body { background: var(--color-page); color: var(--color-ink); font-family: var(--font-sans); }
+.tabular { font-variant-numeric: tabular-nums; }
+.card { background: var(--color-surface); border: 1px solid var(--color-line); border-radius: 14px; }
+.chip { border: 1px solid var(--color-line); border-radius: 999px; padding: 2px 10px; font-size: 12px; color: var(--color-ink-2); }
+input, select { background: var(--color-surface-2); border: 1px solid var(--color-line); border-radius: 8px; padding: 6px 10px; color: var(--color-ink); font-size: 14px; }
+input:focus, select:focus { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+.recharts-cartesian-grid line { stroke: #2a2f40; }
+.recharts-text { fill: #9aa1b2; font-size: 11px; }
