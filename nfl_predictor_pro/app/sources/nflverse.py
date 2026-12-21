@@ -54,6 +54,7 @@ def fix_team(series: pd.Series) -> pd.Series:
 
 
 def schedules(max_age_hours: float | None = 3) -> pd.DataFrame:
+    """Calendario SIN columnas de mercado (el modelo deportivo nunca las ve)."""
     path = _download(f"{NFLVERSE_RELEASES}/schedules/games.csv", RAW_DIR / "games.csv", max_age_hours)
     df = pd.read_csv(path, low_memory=False)
     df = df.drop(columns=[c for c in BETTING_COLUMNS if c in df.columns])
@@ -72,7 +73,10 @@ def pbp(season: int, max_age_hours: float | None) -> pd.DataFrame:
         "interception", "fumble_lost", "epa", "qb_epa", "success", "yards_gained", "down", "yardline_100",
         "third_down_converted", "third_down_failed", "fixed_drive", "fixed_drive_result", "drive_inside20",
         "passer_player_id", "passer_player_name", "passer_id", "passer", "play_id", "touchdown", "td_team",
-        "penalty", "two_point_attempt", "play",
+        "penalty", "two_point_attempt", "play", "special", "special_teams_play",
+        "receiver_player_id", "rusher_player_id", "sack_player_id", "half_sack_1_player_id", "half_sack_2_player_id",
+        "qb_hit_1_player_id", "qb_hit_2_player_id", "interception_player_id", "pass_defense_1_player_id",
+        "pass_defense_2_player_id", "pass_attempt", "rush_attempt", "complete_pass",
     ]
     df = pd.read_csv(path, low_memory=False, usecols=lambda c: c in cols)
     for col in ("posteam", "defteam", "home_team", "away_team", "td_team"):
@@ -141,3 +145,24 @@ def teams(max_age_hours: float | None = 24 * 7) -> pd.DataFrame:
     df = pd.read_csv(path)
     df = df[~df["team_abbr"].isin(["OAK", "SD", "STL", "LAR"])]
     return df
+
+
+def market_lines(max_age_hours: float | None = 3) -> pd.DataFrame:
+    """Líneas de mercado de nflverse (consenso; en partidos jugados, la línea de cierre).
+
+    Se guardan en una tabla aparte del calendario: sólo las usa el módulo de
+    mercado, nunca el modelo deportivo. spread_line > 0 = el local es favorito.
+    """
+    path = _download(f"{NFLVERSE_RELEASES}/schedules/games.csv", RAW_DIR / "games.csv", max_age_hours)
+    df = pd.read_csv(path, low_memory=False, usecols=lambda c: c in ["game_id", "season", "week"] + BETTING_COLUMNS)
+    return df[df["spread_line"].notna() | df["home_moneyline"].notna()]
+
+
+def players(max_age_hours: float | None = 24 * 7) -> pd.DataFrame | None:
+    """Mapa de identificadores de jugadores (gsis, pfr, espn) y posición."""
+    try:
+        path = _download(f"{NFLVERSE_RELEASES}/players/players.csv", RAW_DIR / "players.csv", max_age_hours)
+    except RuntimeError:
+        return None
+    cols = ["gsis_id", "display_name", "pfr_id", "espn_id", "position", "position_group"]
+    return pd.read_csv(path, low_memory=False, usecols=lambda c: c in cols)

@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import db
+from . import db, v2api
 from .config import BASE_DIR, CURRENT_SEASON, N_SIMS, SHOW_LOGOS
 from .methodology import METHODOLOGY
 from .ratings import TEAMS
@@ -77,12 +77,21 @@ def status():
             alerts.append({"level": "warn", "text": f"Los datos se actualizaron hace {age_h:.0f} horas."})
     if e.model is None:
         alerts.append({"level": "error", "text": "Modelo sin calibrar: ejecute `python -m app.cli init`."})
+    from . import live_v2, v2model
+    dq = live_v2.data_quality()
+    for s in dq["sources"]:
+        if s["stale"] and s["status"] == "ok" and s["age_hours"] is not None:
+            alerts.append({"level": "warn", "text": f"Datos desactualizados: {s['source']} tiene {s['age_hours']:.0f} h."})
+    if v2model.bundle() is None:
+        alerts.append({"level": "warn", "text": "Modelo v2 no entrenado: ejecute `python -m app.cli evaluate`. Se usa el modelo original."})
     season = CURRENT_SEASON
     return ok({
         "season": season, "default_week": e.default_week(season), "seasons": e.seasons(),
         "last_update": last, "sources": updates, "alerts": alerts, "n_sims": N_SIMS, "show_logos": SHOW_LOGOS,
         "model_ready": e.model is not None, "model_created_at": e.backtest.get("created_at"),
-        "params": e.params, "update": _update_state,
+        "params": e.params, "update": _update_state, "data_quality": dq["quality"],
+        "model_version": "v2" if v2model.bundle() is not None else "v1",
+        "model_v2_created_at": (v2model.bundle() or {}).get("created_at"),
     })
 
 
@@ -100,7 +109,29 @@ def weeks(season: int = CURRENT_SEASON):
 def predictions(season: int = CURRENT_SEASON, week: int | None = None):
     e = engine()
     week = week or e.default_week(season)
-    return ok({"season": season, "week": week, "games": e.predict_week(season, week)})
+    return ok({"season": season, "week": week, "games": e.predict_week_cached(season, week, ttl_s=120)})
+
+
+@app.get("/api/radar")
+def radar(season: int = CURRENT_SEASON, week: int | None = None):
+    e = engine()
+    return ok(v2api.radar(e, season, week or e.default_week(season)))
+
+
+@app.get("/api/market")
+def market(season: int = CURRENT_SEASON, week: int | None = None):
+    e = engine()
+    return ok(v2api.market_week(e, season, week or e.default_week(season)))
+
+
+@app.get("/api/audit")
+def audit():
+    return ok(v2api.audit(engine()))
+
+
+@app.get("/api/audit/game/{game_id}")
+def audit_game(game_id: str):
+    return ok({"game_id": game_id, "versions": v2api.game_versions(game_id)})
 
 
 @app.get("/api/game/{game_id}")
@@ -193,7 +224,7 @@ def _coefficients(e):
 def export(season: int = CURRENT_SEASON, week: int | None = None, fmt: str = Query("csv", pattern="^(csv|json)$")):
     e = engine()
     week = week or e.default_week(season)
-    games = e.predict_week(season, week)
+    games = e.predict_week_cached(season, week, ttl_s=120)
     if fmt == "json":
         body = json.dumps(_clean({"season": season, "week": week, "exported_at": db.utcnow(),
                                   "last_data_update": db.kv_get("last_update"), "games": games}), ensure_ascii=False, indent=1)
@@ -203,7 +234,9 @@ def export(season: int = CURRENT_SEASON, week: int | None = None, fmt: str = Que
     w = csv.writer(buf)
     w.writerow(["temporada", "semana", "fecha", "local", "visitante", "pts_local", "pts_visitante", "marcador_estimado",
                 "prob_local", "prob_visitante", "prob_empate", "diferencia_local", "total", "confianza", "estado",
-                "puede_perder_favorito", "motivo_riesgo", "resultado_real", "datos_actualizados"])
+                "puede_perder_favorito", "motivo_riesgo", "resultado_real", "datos_actualizados",
+                "prob_local_deportiva", "prob_local_mercado", "prob_local_final", "prob_local_modelo_original",
+                "indice_vulnerabilidad", "fuente_prob_final", "version_modelo"])
     upd = db.kv_get("last_update")
     for g in games:
         gm, p = g["game"], g["projection"]
@@ -211,9 +244,17 @@ def export(season: int = CURRENT_SEASON, week: int | None = None, fmt: str = Que
         w.writerow([season, week, gm["gameday"], gm["home"], gm["away"], p["home_points"], p["away_points"],
                     f"{p['score_home']}-{p['score_away']}", round(p["p_home"], 4), round(p["p_away"], 4),
                     round(p["p_tie"], 4), p["spread_home"], p["total"], g["confidence"], g["status"],
-                    "*" if g["upset_risk"]["flag"] else "", "; ".join(g["upset_risk"]["reasons"]), real, upd])
+                    "*" if g["upset_risk"]["flag"] else "", "; ".join(g["upset_risk"]["reasons"]), real, upd,
+                    _r4(p.get("p_sport")), _r4(p.get("p_market")), _r4(p.get("p_final")),
+                    _r4((g.get("original") or {}).get("p_home")),
+                    ((g.get("v2") or {}).get("vulnerability") or {}).get("index", ""), p.get("final_source", ""),
+                    g.get("model_version", "")])
     return Response("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f"attachment; filename=nfl_pronosticos_{season}_s{week}.csv"})
+
+
+def _r4(x):
+    return "" if x is None else round(float(x), 4)
 
 
 @app.get("/api/export/game/{game_id}")

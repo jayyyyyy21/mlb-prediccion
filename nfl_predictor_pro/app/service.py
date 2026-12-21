@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 import math
 import threading
 from datetime import datetime, timezone
@@ -10,10 +11,13 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 
-from . import analysis, data, db
+from . import analysis, data, db, live_v2, v2model
 from .config import CURRENT_SEASON, N_SIMS
 from .context import kickoff_utc
 from .injuries import InjuryData, evaluate_team, key_players
+from .market import MarketData
+from .pregame import PregameData
+from .v2features import TeamHistory
 from .model import DEFAULT_PARAMS, FEATURE_LABELS, PointsModel, matchup_features
 from .qb import QBModel, QBSnapshot, starters_from_schedule
 from .ratings import TEAMS, Snapshot, snapshot
@@ -58,6 +62,12 @@ class Engine:
             self.starters = starters_from_schedule(self.schedule[self.schedule["home_score"].notna()])
             self.teams = db.read_table("teams")
             self._snaps: dict[float, Snapshot] = {}
+            # Versión 2: datos previos al partido, mercado e historia por equipo.
+            v2model.reset()
+            self.pre = PregameData() if db.table_exists("player_games") else None
+            self.market = MarketData() if db.table_exists("market_lines") else None
+            self.team_hist = TeamHistory(self.tg)
+            self._week_cache: dict = {}
 
     def require_model(self) -> PointsModel:
         if self.model is None:
@@ -232,8 +242,21 @@ class Engine:
         sd = model.sd_for_week(week) * self.params.get("sd_scale", 1.0)
         pace = np.nanmean([f_h.get("pace"), f_a.get("pace")])
         seed = int(hashlib.md5(f"{game.get('game_id')}{home}{away}".encode()).hexdigest()[:8], 16)
-        sim = simulate(mu_h, mu_a, pace, sd, sd, model.resid_corr, n=N_SIMS,
+        sim = simulate(mu_h, mu_a, pace, sd, sd, model.resid_corr, n=10_000,
                        playoff=game["game_type"] != "REG", seed=seed)
+        # Modelo original (v1): se conserva como referencia.
+        original = {"home_points": round(mu_h, 1), "away_points": round(mu_a, 1), "p_home": round(sim["p_a"], 4),
+                    "p_away": round(sim["p_b"], 4), "p_tie": round(sim["p_tie"], 4),
+                    "home_injury_adj": round(adj_h, 1), "away_injury_adj": round(adj_a, 1)}
+        v2 = None
+        if self.pre is not None and self.market is not None:
+            v2 = live_v2.predict(self, game, home, away, season, week, f_h, f_a, inj_h, inj_a, pace, seed,
+                                 game["game_type"] != "REG", wx, sim["p_a"] + sim["p_tie"] / 2, detail, snap, N_SIMS)
+        if v2 is not None:
+            sim = v2["sim"]
+            mu_h, mu_a = v2["sport"]["home_points"], v2["sport"]["away_points"]
+            base_h, base_a = v2["sport"]["base_home"], v2["sport"]["base_away"]
+            adj_h, adj_a = mu_h - base_h, mu_a - base_a
 
         # ---------------- estado, confianza y alertas
         games_h = int(((self.tg["team"] == home) & (self.tg["season"] == season) & (self.tg["week"] < week)).sum())
@@ -262,7 +285,7 @@ class Engine:
         if use_inj and season != CURRENT_SEASON:
             alerts.append({"level": "info", "text": "No hay reportes de lesiones cargados para esa temporada."})
 
-        p_h = sim["p_a"] + sim["p_tie"] / 2
+        p_h = v2["p_final"] if v2 is not None else sim["p_a"] + sim["p_tie"] / 2
         fav_p = max(p_h, 1 - p_h)
         level = 2 if fav_p >= 0.72 else (1 if fav_p >= 0.60 else 0)
         downgrades = []
@@ -316,25 +339,50 @@ class Engine:
                 "home_points_base": r1(base_h), "away_points_base": r1(base_a),
                 "home_injury_adj": r1(adj_h), "away_injury_adj": r1(adj_a),
                 "score_home": proj_h, "score_away": proj_a,
-                "p_home": round(sim["p_a"], 4), "p_away": round(sim["p_b"], 4), "p_tie": round(sim["p_tie"], 4),
+                "p_home": round(v2["p_home"] if v2 else sim["p_a"], 4), "p_away": round(v2["p_away"] if v2 else sim["p_b"], 4),
+                "p_tie": round(sim["p_tie"], 4),
                 "spread_home": r1(mu_h - mu_a), "total": r1(mu_h + mu_a),
+                "p_sport": round(v2["sport"]["p_home"], 4) if v2 else None,
+                "p_market": round(v2["p_market"], 4) if v2 and v2["p_market"] is not None else None,
+                "p_final": round(v2["p_final"], 4) if v2 else None,
+                "final_source": v2["final_source"] if v2 else "Modelo original (v1)",
             },
+            "original": original,
             "simulation": sim,
             "weather": {k: v for k, v in wx.items()},
             "alerts": alerts,
             "model_version": self.backtest.get("created_at"),
         }
+        if v2 is not None:
+            result["model_version"] = v2["version"]
+            result["v2"] = {k: v2[k] for k in ("vulnerability", "scenarios", "market", "final_source", "injury_features",
+                                               "inj_labels", "model_created_at") if k in v2}
+            result["v2"]["sport"] = {k: v for k, v in v2["sport"].items()}
+            for k in ("player_impacts", "data_quality", "sources"):
+                if k in v2:
+                    result["v2"][k] = v2[k]
         if detail:
             result["explanation"] = self._explain(snap, model, season, week, home, away, f_h, f_a, ctx_h, ctx_a,
                                                   base_h, base_a, inj_h, inj_a, wx, sim, neutral)
             result["injuries"] = {"home": inj_h, "away": inj_a}
+            if v2 is not None:
+                ex = result["explanation"]
+                mus = ex["matchups"]["home_offense"] + ex["matchups"]["away_offense"]
+                qs = self.qbm.at(season, week)
+                new_qb = [i["qb"]["expected"] for i in (inj_h, inj_a)
+                          if i and i.get("qb") and qs.volume(i["qb"]["expected_id"]) < 100]
+                cr, unc = live_v2.critic_and_uncertainty(
+                    v2, home, away, ex["home_contributions"], ex["away_contributions"], mus, inj_h, inj_a, wx["known"],
+                    official, min(games_h, games_a), new_qb)
+                result["v2"]["critic"] = cr
+                result["v2"]["uncertainty"] = unc
         if log and not overrides and not game["played"] and game.get("kickoff") and game["kickoff"] > datetime.now(timezone.utc):
             self._log(game, result)
         return result
 
-    def _qb_points(self, qsnap: QBSnapshot, team: str):
+    def _qb_points(self, qsnap: QBSnapshot, team: str, model=None):
         """Puntos que cambia la proyección de `team` al sustituir un QB por otro (coeficientes calibrados)."""
-        m = self.model
+        m = model or self.model
 
         def per_unit(name: str) -> float:
             if m is None or name not in m.features:
@@ -455,19 +503,25 @@ class Engine:
     # ---------------------------------------------------------- registro
     def _log(self, game: dict, res: dict) -> None:
         p = res["projection"]
-        key = json.dumps([p["home_points"], p["away_points"], round(p["p_home"], 3), res["status"]])
+        key = json.dumps([p["home_points"], p["away_points"], round(p["p_home"], 3), res["status"], p.get("p_market")])
         h = hashlib.sha1(key.encode()).hexdigest()[:16]
         with db.session() as con:
             last = con.execute("SELECT inputs_hash FROM prediction_log WHERE game_id=? ORDER BY id DESC LIMIT 1",
                                (game["game_id"],)).fetchone()
             if last and last["inputs_hash"] == h:
                 return
+            # p_home guarda la probabilidad final de victoria del local con el empate repartido a mitades
+            # (comparable con los registros de la versión 1).
+            p_home_log = p["p_final"] if p.get("p_final") is not None else p["p_home"] + p["p_tie"] / 2
             con.execute(
                 "INSERT INTO prediction_log(game_id, season, week, kickoff_utc, created_at, home_team, away_team, pred_home,"
-                " pred_away, p_home, p_away, p_tie, status, confidence, inputs_hash, payload) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " pred_away, p_home, p_away, p_tie, status, confidence, inputs_hash, payload, model_version, p_sport,"
+                " p_market, p_final, p_original) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (game["game_id"], game["season"], game["week"], game["kickoff_utc"], db.utcnow(), game["home"], game["away"],
-                 p["home_points"], p["away_points"], p["p_home"], p["p_away"], p["p_tie"], res["status"], res["confidence"],
-                 h, json.dumps({"projection": p, "alerts": res["alerts"]})),
+                 p["home_points"], p["away_points"], p_home_log, 1 - p_home_log, p["p_tie"], res["status"], res["confidence"],
+                 h, json.dumps({"projection": p, "alerts": res["alerts"], "original": res.get("original")}, default=float),
+                 res.get("model_version") or "v1", p.get("p_sport"), p.get("p_market"), p.get("p_final"),
+                 _orig_p(res.get("original"))),
             )
 
     def predict_week(self, season: int, week: int) -> list[dict]:
@@ -478,6 +532,17 @@ class Engine:
             res = self.predict(self._game_dict(row), {}, detail=False)
             out.append(res)
         return out
+
+    def predict_week_cached(self, season: int, week: int, ttl_s: float = 600.0) -> list[dict]:
+        """Igual que predict_week, reutilizando el cálculo reciente (las vistas Radar/Mercado lo comparten)."""
+        key = (season, week, db.kv_get("last_update"))
+        hit = self._week_cache.get(key)
+        now = time.time()
+        if hit and now - hit[0] < ttl_s:
+            return hit[1]
+        res = self.predict_week(season, week)
+        self._week_cache = {key: (now, res)}
+        return res
 
     def simulate_custom(self, home: str, away: str, neutral: bool, overrides: dict) -> dict:
         """Simulador: partido hipotético con la información disponible hoy."""
@@ -557,7 +622,10 @@ class Engine:
                 from .backtest import calibration_table, metrics
                 pred = pd.DataFrame({"pred_a": done["pred_home"], "pred_b": done["pred_away"],
                                      "pts_a": done["home_score"], "pts_b": done["away_score"],
-                                     "p_a": done["p_home"], "p_tie": done["p_tie"].fillna(0)})
+                                     "p_a": done["p_home"],
+                                     # los registros v2 ya reparten el empate en p_home
+                                     "p_tie": np.where(done.get("model_version", pd.Series(index=done.index, dtype=object)) == "v2",
+                                                       0.0, done["p_tie"].fillna(0))})
                 out["live"] = {**out["live"], **metrics(pred), "calibration": calibration_table(pred)}
         bt = db.read_table("backtest_games")
         if not bt.empty:
@@ -568,6 +636,13 @@ class Engine:
                 .groupby(["season"])["abs_err"].mean().round(3).to_dict()
             )
         return out
+
+
+def _orig_p(o: dict | None) -> float | None:
+    """Probabilidad del modelo original con el empate repartido a mitades (comparable con p_final)."""
+    if not o or o.get("p_home") is None:
+        return None
+    return float(o["p_home"]) + float(o.get("p_tie") or 0) / 2
 
 
 def week_label(week: int, game_type: str) -> str:

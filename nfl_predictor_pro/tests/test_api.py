@@ -55,3 +55,29 @@ def test_upset_flag_matches_probability(client):
             assert u["flag"] and u["reasons"]
         if not u["reasons"]:
             assert not u["flag"]
+
+
+def test_v2_views(client):
+    st = client.get("/api/status").json()
+    for path in ("/api/radar", "/api/market", "/api/audit"):
+        r = client.get(path)
+        assert r.status_code == 200, path
+    rad = client.get("/api/radar").json()
+    idx = [g["index"] for g in rad["games"]]
+    assert idx == sorted(idx, reverse=True)
+    for g in rad["games"]:
+        assert 0 <= g["index"] <= 50.0001
+    aud = client.get("/api/audit").json()
+    if aud["evaluation"]:
+        assert aud["evaluation"]["test_table"]["original"]["games"] == aud["evaluation"]["test_table"]["market"]["games"]
+    assert st["model_version"] in ("v1", "v2")
+
+
+def test_v2_probabilities_consistent(client):
+    d = client.get("/api/predictions").json()
+    for g in d["games"]:
+        p = g["projection"]
+        assert p["p_home"] + p["p_away"] + p["p_tie"] == pytest.approx(1.0, abs=2e-3)
+        if p.get("p_final") is not None:
+            assert p["p_home"] == pytest.approx(p["p_final"] * (1 - p["p_tie"]), abs=2e-3)
+            assert g["original"]["p_home"] is not None

@@ -51,11 +51,18 @@ def utcnow() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
+LOG_V2_COLUMNS = {"model_version": "TEXT", "p_sport": "REAL", "p_market": "REAL", "p_final": "REAL", "p_original": "REAL"}
+
+
 def connect() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(DB_PATH, timeout=30)
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
+    cols = {r[1] for r in con.execute("PRAGMA table_info(prediction_log)")}
+    for c, t in LOG_V2_COLUMNS.items():
+        if c not in cols:  # migración: versiones del pronóstico (v1/v2) y sus probabilidades
+            con.execute(f"ALTER TABLE prediction_log ADD COLUMN {c} {t}")
     return con
 
 
@@ -81,9 +88,24 @@ def write_df(df: pd.DataFrame, name: str, replace_where: tuple[str, list[Any]] |
         if replace_where and table_exists(name):
             col, values = replace_where
             con.executemany(f"DELETE FROM {name} WHERE {col} = ?", [(v,) for v in values])
+            cols = {r[1] for r in con.execute(f"PRAGMA table_info({name})")}
+            for c in df.columns:
+                if c not in cols:  # columnas nuevas de versiones posteriores
+                    con.execute(f'ALTER TABLE {name} ADD COLUMN "{c}"')
             df.to_sql(name, con, if_exists="append", index=False)
         else:
             df.to_sql(name, con, if_exists="replace", index=False)
+
+
+def append_df(df: pd.DataFrame, name: str) -> None:
+    """Añade filas (crea la tabla o columnas nuevas si hace falta)."""
+    with session() as con:
+        if table_exists(name):
+            cols = {r[1] for r in con.execute(f"PRAGMA table_info({name})")}
+            for c in df.columns:
+                if c not in cols:
+                    con.execute(f'ALTER TABLE {name} ADD COLUMN "{c}"')
+        df.to_sql(name, con, if_exists="append", index=False)
 
 
 def read_df(sql: str, params: tuple | list = ()) -> pd.DataFrame:

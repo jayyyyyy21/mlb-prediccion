@@ -60,6 +60,9 @@ function show(view) {
   window.scrollTo(0, 0);
   if (view === "history") loadHistory();
   if (view === "method") loadMethod();
+  if (view === "radar") loadRadar();
+  if (view === "market") loadMarket();
+  if (view === "audit") loadAudit();
 }
 document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => {
   show(b.dataset.view);
@@ -86,7 +89,7 @@ async function init() {
   await loadWeeks(S.season, S.status.default_week);
   const hash = location.hash.replace("#", "");
   if (hash.startsWith("game/")) openGame(hash.slice(5));
-  else if (["compare", "simulator", "history", "method"].includes(hash)) show(hash);
+  else if (["compare", "simulator", "history", "method", "radar", "market", "audit"].includes(hash)) show(hash);
 }
 
 function renderStatus() {
@@ -121,6 +124,7 @@ async function loadWeeks(season, selected) {
     `<option value="${w.week}">${esc(w.label)} · ${w.played}/${w.games} jugados</option>`).join("");
   $("#week-select").value = selected || weeks[weeks.length - 1].week;
   $("#season-select").value = season;
+  syncMirrors();
   await loadWeek();
 }
 
@@ -130,7 +134,15 @@ $("#season-select").addEventListener("change", async (e) => {
   const pending = weeks.find((w) => w.played < w.games);
   loadWeeks(S.season, pending ? pending.week : weeks[weeks.length - 1].week);
 });
-$("#week-select").addEventListener("change", loadWeek);
+$("#week-select").addEventListener("change", () => { syncMirrors(); loadWeek(); });
+function syncMirrors() {
+  document.querySelectorAll(".wk-mirror").forEach((m) => { m.innerHTML = $("#week-select").innerHTML; m.value = $("#week-select").value; });
+}
+document.querySelectorAll(".wk-mirror").forEach((m) => m.addEventListener("change", () => {
+  $("#week-select").value = m.value; syncMirrors(); loadWeek();
+  if (m.dataset.target === "radar") loadRadar(); else loadMarket();
+}));
+const nSims = () => ((S.status && S.status.n_sims) || 50000).toLocaleString("es");
 $("#export-csv").addEventListener("click", () => { location.href = `/api/export?season=${S.season}&week=${$("#week-select").value}&fmt=csv`; });
 $("#export-json").addEventListener("click", () => { location.href = `/api/export?season=${S.season}&week=${$("#week-select").value}&fmt=json`; });
 
@@ -138,7 +150,7 @@ $("#export-json").addEventListener("click", () => { location.href = `/api/export
 async function loadWeek() {
   const week = +$("#week-select").value;
   S.week = week;
-  $("#games").innerHTML = `<div class="loading">Calculando pronósticos (10,000 simulaciones por partido)…</div>`;
+  $("#games").innerHTML = `<div class="loading">Calculando pronósticos (${nSims()} simulaciones por partido)…</div>`;
   try {
     const data = await api(`/api/predictions?season=${S.season}&week=${week}`);
     const games = data.games;
@@ -175,6 +187,8 @@ function gameCard(r) {
     <div class="probbar"><div style="width:${p.p_away * 100}%;background:${esc(teamColor(g.away))}"></div><div style="width:${p.p_tie * 100}%;background:#64748b"></div><div style="width:${p.p_home * 100}%;background:${esc(teamColor(g.home))}"></div></div>
     <div class="game-foot">${confPill(r.confidence)} ${statusPill(r.status)}${u.flag ? ` <span class="pill upset">* Puede perder ${esc(u.favorite)}</span>` : ""}
       <span>Marcador: ${esc(g.away)} ${p.score_away}-${p.score_home} ${esc(g.home)} · Total ${fmt(p.total)}</span>${real}</div>
+    ${p.p_final != null && (p.p_final >= 0.5) !== (p.home_points >= p.away_points) ? `<div class="game-foot v2line"><span class="pill upset">Marcador y probabilidad final no coinciden</span></div>` : ""}
+    ${p.p_final != null ? `<div class="game-foot v2line"><span>P(${esc(g.home)}): deportiva ${pct(p.p_sport)} · mercado ${pct(p.p_market)} · final ${pct(p.p_final)}</span>${vulnChip(r)}</div>` : ""}
   </div>`;
 }
 
@@ -257,7 +271,8 @@ function matchupsHtml(list, off, def) {
   if (!list || !list.length) return `<div class="muted small">Sin datos suficientes.</div>`;
   return list.map((m) => {
     const color = m.advantage ? teamColor(m.advantage) : "#475569";
-    return `<div class="matchup" style="border-left-color:${esc(color)}"><b>${esc(m.title)} — ${esc(m.summary)}</b>
+    const sig = m.se != null ? ` <span class="tag">${m.significant ? "diferencia significativa" : "dentro del margen de incertidumbre"}</span>` : "";
+    return `<div class="matchup" style="border-left-color:${esc(color)}"><b>${esc(m.title)} — ${esc(m.summary)}${sig}</b>
       <span class="small muted">${esc(m.description)}. ${esc(m.detail || "")}</span></div>`;
   }).join("");
 }
@@ -306,6 +321,7 @@ function renderPrediction(el, r, key) {
     ${r.upset_risk && r.upset_risk.flag ? `<div class="alert warn" style="margin-top:10px"><b><span class="upset-star">*</span> Puede perder ${esc(r.upset_risk.favorite)}.</b> ${esc(r.upset_risk.reasons.join(". "))}.${r.upset_risk.hist_loss_below != null ? ` Históricamente, favoritos con menos de ${pct(r.upset_risk.threshold)} perdieron el ${pct(r.upset_risk.hist_loss_below)} de las veces.` : ""}</div>` : ""}
   </div>
   <div class="alerts section">${alertsHtml(r.alerts)}</div>
+  ${r.v2 ? v2Html(r) : ""}
 
   <div class="grid g2 section">
     <div class="card"><h2>Distribución del margen (${esc(home)} − ${esc(away)})</h2><div class="chart-box"><canvas id="${key}-margin"></canvas></div></div>
@@ -363,6 +379,272 @@ function renderPrediction(el, r, key) {
     options: { maintainAspectRatio: false, plugins: { legend: { display: false } },
       scales: { y: { title: { display: true, text: "% escenarios" } }, x: { title: { display: true, text: "Total de puntos" } } } },
   });
+  v2Charts(r);
+}
+
+// ---------------------------------------------------------------- versión 2: detalle
+function vulnChip(r) {
+  const v = r.v2 && r.v2.vulnerability;
+  if (!v) return "";
+  const cls = v.index >= 42 ? "bajo" : v.index >= 30 ? "moderado" : "alto";
+  return `<span class="pill ${cls}" title="Probabilidad final de que gane ${esc(v.underdog)}">Vulnerabilidad ${fmt(v.index, 0)} · ${esc(v.label)}</span>`;
+}
+function uncPill(level) {
+  const cls = level === "Alta" ? "bajo" : level === "Media" ? "moderado" : "alto";
+  return `<span class="pill ${cls}">Incertidumbre ${esc(level)}</span>`;
+}
+const signedLine = (x) => (x == null ? "—" : x === 0 ? "PK" : (x > 0 ? "−" : "+") + Math.abs(x).toFixed(1));
+function booksTable(books, home) {
+  if (!books || !books.length) return `<div class="muted small">Sin líneas en vivo guardadas para este partido.</div>`;
+  return `<div class="table-wrap"><table><thead><tr><th>Casa</th><th>Spread ${esc(home)} (apertura → actual)</th><th>Total (apertura → actual)</th><th>Moneyline L/V</th><th>P(${esc(home)}) sin margen (apertura → actual)</th><th>Margen</th><th>Números clave cruzados</th><th>Captura</th></tr></thead><tbody>
+    ${books.map((b) => `<tr><td>${esc(b.provider)}<div class="muted small">${esc(b.source)}</div></td>
+      <td>${signedLine(b.open_spread_home)} → ${signedLine(b.spread_home)}</td><td>${fmt(b.open_total)} → ${fmt(b.total)}</td>
+      <td>${b.ml_home != null ? sign(b.ml_home, 0) : "—"} / ${b.ml_away != null ? sign(b.ml_away, 0) : "—"}</td>
+      <td>${pct(b.open_p_home, 1)} → ${pct(b.p_home, 1)}</td><td>${pct(b.vig, 1)}</td>
+      <td class="wrap">${(b.spread_keys_crossed || []).length ? "spread: " + b.spread_keys_crossed.join(", ") : ""}${(b.total_keys_crossed || []).length ? " · total: " + b.total_keys_crossed.join(", ") : ""}</td>
+      <td>${esc(new Date(b.fetched_at).toLocaleString("es"))}</td></tr>`).join("")}</tbody></table></div>
+    <p class="small muted">Spread con signo de apuesta: −7 = ${esc(home)} favorito por 7. Probabilidad sin margen = normalización proporcional de los moneylines.</p>`;
+}
+function v2Html(r) {
+  const g = r.game, p = r.projection, v = r.v2, home = g.home, away = g.away;
+  const vul = v.vulnerability || {}, cr = v.critic, unc = v.uncertainty, mk = v.market || {};
+  const o = r.original || {};
+  const probRow = (lbl, ph, note) => `<tr><td class="wrap">${lbl}${note ? `<div class="muted small">${note}</div>` : ""}</td><td>${ph == null ? "—" : pct(1 - ph, 1)}</td><td>${pct(ph, 1)}</td></tr>`;
+  const oP = o.p_home != null ? o.p_home + (o.p_tie || 0) / 2 : null;
+  const scen = (v.scenarios || []).filter((s) => s.prob < 0.995);
+  const impacts = [];
+  for (const [side, team] of [["away", away], ["home", home]]) {
+    const imp = (v.player_impacts || {})[side] || {};
+    for (const pl of ((r.injuries || {})[side] || {}).players || []) {
+      const i = imp[pl.gsis_id];
+      if (!i || (Math.abs(i.points_own) + Math.abs(i.points_opp)) < 0.05) continue;
+      impacts.push({ team, ...pl, ...i });
+    }
+  }
+  impacts.sort((a, b) => (Math.abs(b.points_own) + Math.abs(b.points_opp)) - (Math.abs(a.points_own) + Math.abs(a.points_opp)));
+  const dq = v.data_quality || {};
+  return `
+  <div class="grid g2 section">
+    <div class="card"><h2>Probabilidades de victoria</h2>
+      <div class="table-wrap"><table><thead><tr><th>Fuente</th><th>${esc(away)}</th><th>${esc(home)}</th></tr></thead><tbody>
+        ${probRow("Modelo original (v1) · referencia", oP)}
+        ${probRow("Modelo deportivo v2", p.p_sport, "No usa cuotas: ratings, QB, bajas individuales, clima y contexto.")}
+        ${probRow("Mercado sin margen", p.p_market, esc(mk.p_home_source || "Sin líneas disponibles"))}
+        ${probRow("<b>Probabilidad final calibrada</b>", p.p_final, esc(p.final_source))}
+      </tbody></table></div>
+      <p class="small muted">Empate: ${pct(p.p_tie, 2)} (simulación). Ganador proyectado: <b>${esc(p.p_final >= 0.5 ? home : away)}</b>.
+        ${uncPill(unc ? unc.level : "—")}${unc && unc.reasons.length ? " " + esc(unc.reasons.join(" · ")) : ""}</p>
+      ${(p.p_final >= 0.5) !== (p.home_points >= p.away_points) ? `<div class="alert warn">El marcador proyectado (modelo deportivo) favorece a ${esc(p.home_points >= p.away_points ? home : away)}, pero la probabilidad final (deportivo + mercado) favorece a ${esc(p.p_final >= 0.5 ? home : away)}. Las fuentes no coinciden: trátelo como partido abierto.</div>` : ""}
+      ${unc && unc.level === "Alta" ? `<div class="alert warn">Partido incierto: ninguna de las probabilidades permite señalar un ganador con seguridad.</div>` : ""}
+    </div>
+    <div class="card"><h2>Índice de vulnerabilidad del favorito</h2>
+      <div class="kpis" style="margin-top:0">
+        <div class="kpi"><div class="l">Favorito</div><div class="v">${esc(vul.favorite)} ${pct(vul.p_favorite, 1)}</div></div>
+        <div class="kpi"><div class="l">Índice (0–100)</div><div class="v">${fmt(vul.index, 1)}</div></div>
+        <div class="kpi"><div class="l">Clasificación</div><div class="v" style="font-size:14px">${esc(vul.label)}</div></div>
+      </div>
+      ${vul.historical_band ? `<p class="small muted">Históricamente (validación), favoritos con probabilidad similar perdieron ${pct(vul.historical_band.favorite_lost, 1)} de ${vul.historical_band.n} partidos.</p>` : ""}
+      ${(vul.detector_factors || []).length ? `<p class="small">Factores medibles que empujan hacia la sorpresa (contexto, no validado): ${vul.detector_factors.map((f) => esc(f.factor)).join(" · ")}.</p>` : ""}
+      <p class="small muted">${esc(vul.note || "")}</p>
+      ${scen.length ? `<h3 class="section">Escenarios de disponibilidad</h3><ul class="clean">${scen.map((s) => `<li>${esc(s.label)}: ${pct(s.prob, 0)} · efecto ${esc(home)} ${sign(s.delta_home, 1)} / ${esc(away)} ${sign(s.delta_away, 1)} pts</li>`).join("")}</ul>` : ""}
+    </div>
+  </div>
+
+  ${cr ? `<div class="card section"><h2>Agente crítico: argumentos y contraargumentos</h2>
+    <p><b>${esc(cr.verdict)}</b> <span class="muted small">${esc(cr.note)}</span></p>
+    <div class="grid g2">
+      ${[away, home].map((t) => `<div><h3>A favor de ${esc(t)}${t === cr.favorite ? " (favorito)" : ""}</h3><ul class="clean">${(cr.for[t] || []).map((x) => `<li>${esc(x)}</li>`).join("") || "<li class='muted'>Sin factores destacados.</li>"}</ul></div>`).join("")}
+    </div>
+    ${cr.contradictions.length ? `<h3 class="section">Contradicciones</h3><ul class="clean">${cr.contradictions.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+    ${cr.flip_conditions.length ? `<h3 class="section">Qué tendría que pasar para que cambie el ganador</h3><ul class="clean">${cr.flip_conditions.map((x) => `<li>${esc(typeof x === "string" ? x : x.text || JSON.stringify(x))}</li>`).join("")}</ul>` : ""}
+    ${cr.missing.length ? `<h3 class="section">Información faltante</h3><ul class="clean">${cr.missing.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+  </div>` : ""}
+
+  <div class="card section"><h2>Mercado: líneas y movimiento</h2>
+    ${booksTable(mk.books, home)}
+    ${mk.nflverse ? `<p class="small muted">Consenso nflverse: spread ${esc(home)} ${signedLine(mk.nflverse.spread_home == null ? null : -mk.nflverse.spread_home)} · total ${fmt(mk.nflverse.total)} · P(${esc(home)}) sin margen ${pct(mk.nflverse.p_home, 1)}.</p>` : ""}
+    ${(mk.history || []).length > 1 ? `<div class="chart-box"><canvas id="mk-hist-${esc(g.game_id)}"></canvas></div>` : `<p class="small muted">Historial: ${(mk.history || []).length} captura(s) guardada(s). El historial crece con cada actualización de la app.</p>`}
+    <p class="small muted">${esc(mk.limits || "")}</p>
+  </div>
+
+  ${impacts.length ? `<div class="card section"><h2>Impacto individual de jugadores en duda o fuera</h2>
+    <div class="table-wrap"><table><thead><tr><th>Jugador</th><th>Equipo</th><th>Estado</th><th>Prob. de jugar</th><th>Pts propios si no juega</th><th>Pts del rival si no juega</th></tr></thead><tbody>
+      ${impacts.slice(0, 20).map((i) => `<tr><td class="wrap">${esc(i.name)} <span class="muted small">${esc(i.position)}</span></td><td>${esc(i.team)}</td><td class="wrap">${esc(i.status)}<div class="muted small">${esc(i.source)}</div></td><td>${pct(i.p_play, 0)}</td><td>${sign(i.points_own, 2)}</td><td>${sign(i.points_opp, 2)}</td></tr>`).join("")}
+    </tbody></table></div>
+    <p class="small muted">Valor de cada jugador = participación reciente (snaps, objetivos, acarreos, presiones, coberturas) × coeficientes calibrados fuera de muestra sobre la diferencia con su suplente habitual. La probabilidad de jugar es la tasa histórica medida para su designación y unidad (reportes oficiales 2016–2026).</p>
+  </div>` : ""}
+
+  <div class="card section"><h2>Calidad de datos y fuentes</h2>
+    <p>Calidad: <b>${esc(dq.quality || "—")}</b>${(dq.stale || []).length ? ` · desactualizado: ${esc(dq.stale.join(", "))}` : ""} · modelo ${esc(r.model_version || "")} entrenado ${esc(v.model_created_at ? new Date(v.model_created_at).toLocaleString("es") : "—")}</p>
+    <div class="table-wrap"><table><thead><tr><th>Fuente</th><th>Actualizado</th><th>Antigüedad</th><th>Estado</th><th class="wrap">Nota</th></tr></thead><tbody>
+      ${(dq.sources || []).filter((s) => s.stale || !/^nflverse_(pbp|player_stats|snap|ftn|injuries)_\d{4}$/.test(s.source)).map((s) => `<tr><td>${esc(s.source)}</td><td>${esc(new Date(s.updated_at).toLocaleString("es"))}</td><td>${s.age_hours != null ? fmt(s.age_hours, 1) + " h" : "—"}</td><td>${s.stale ? "⚠ revisar" : "ok"}</td><td class="wrap">${esc(s.message || "")}</td></tr>`).join("")}
+    </tbody></table></div>
+    <p class="small">Fuentes verificables: ${(v.sources || []).map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a>`).join(" · ")}</p>
+  </div>`;
+}
+function v2Charts(r) {
+  const mk = r.v2 && r.v2.market;
+  if (!mk || !(mk.history || []).length || mk.history.length < 2) return;
+  const h = mk.history;
+  chart(`mk-hist-${r.game.game_id}`, {
+    type: "line",
+    data: { labels: h.map((x) => new Date(x.fetched_at).toLocaleString("es", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })),
+      datasets: [{ label: `Spread ${r.game.home}`, data: h.map((x) => (x.spread_home == null ? null : -x.spread_home)), borderColor: "#3fa7ff", yAxisID: "y" },
+                 { label: `P(${r.game.home}) sin margen %`, data: h.map((x) => (x.p_home == null ? null : x.p_home * 100)), borderColor: "#fbbf24", yAxisID: "y1" }] },
+    options: { maintainAspectRatio: false, plugins: { legend: { position: "bottom" } },
+      scales: { y: { title: { display: true, text: "Spread" } }, y1: { position: "right", grid: { drawOnChartArea: false }, title: { display: true, text: "%" } } } },
+  });
+}
+
+// ---------------------------------------------------------------- Radar de Underdogs
+async function loadRadar() {
+  const out = $("#radar-out");
+  out.innerHTML = `<div class="loading">Calculando…</div>`;
+  try {
+    const d = await api(`/api/radar?season=${S.season}&week=${$("#week-select").value}`);
+    const val = d.validation || {};
+    const rate = (x) => (x ? `${x.alerts} alertas · recall ${pct(x.recall, 0)} · precisión ${pct(x.precision, 0)} · falsas alarmas ${pct(x.false_alarm_rate, 0)}` : "—");
+    out.innerHTML = `
+      <p class="small muted">${esc(d.note)}</p>
+      <div class="games">${d.games.map((g) => `<div class="card game radar" data-id="${esc(g.game_id)}" role="button" tabindex="0">
+        <div class="game-head"><span>${esc(g.away)} @ ${esc(g.home)} · ${esc(g.gameday)}</span><span>${esc(g.status)}</span></div>
+        <div class="team-row"><div class="team">${badge(g.underdog)}<span class="team-name">${esc(teamName(g.underdog))} (no favorito)</span></div><div class="pts">${fmt(g.index, 0)}</div><div class="pct">${pct(g.p_underdog, 1)}</div></div>
+        <div class="probbar"><div style="width:${g.index}%;background:${g.index >= 42 ? "#f87171" : g.index >= 30 ? "#fbbf24" : "#34d399"}"></div></div>
+        <div class="game-foot"><span class="pill ${g.index >= 42 ? "bajo" : g.index >= 30 ? "moderado" : "alto"}">${esc(g.label)}</span>${g.flag_60 ? `<span class="pill upset">* regla 60%</span>` : ""}${g.uncertain ? `<span class="pill">Partido incierto</span>` : ""}
+          <span>Favorito ${esc(g.favorite)} ${pct(g.p_favorite, 1)} · deportivo ${pct(g.p_underdog_sport, 0)} / mercado ${pct(g.p_underdog_market, 0)} para ${esc(g.underdog)}</span>
+          ${g.played ? `<span class="real">Final: ${esc(g.away)} ${g.away_score}-${g.home_score} ${esc(g.home)}</span>` : ""}</div>
+        ${g.signals.length ? `<ul class="clean small section">${g.signals.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>` : `<div class="small muted section">Sin señales adicionales medibles.</div>`}
+        ${g.detector_factors.length ? `<div class="small muted">Contexto (detector no validado): ${g.detector_factors.map((f) => esc(f.factor)).join(" · ")}</div>` : ""}
+      </div>`).join("") || `<div class="muted">Sin partidos.</div>`}</div>
+      <div class="card section"><h2>¿Funciona la detección de sorpresas? (temporadas de prueba, ${val.games || "—"} partidos)</h2>
+        <ul class="clean">
+          <li>Regla "favorito &lt; 60%": ${rate(val.rule_60)}.</li>
+          <li>Detector de factores adicionales: ${rate(val.detector)}.</li>
+          <li>Log-loss de la probabilidad calibrada ${fmt(val.logloss_model_implied, 4)} vs detector ${fmt(val.logloss_detector, 4)} (menor es mejor) → ${val.detector_adds_value ? "el detector aporta" : "el detector NO aporta información adicional; no se usa para cambiar probabilidades"}.</li>
+          ${val.fav60_alerted ? `<li>Favoritos ≥60% con alerta del detector perdieron ${pct(val.fav60_alerted.upset_rate, 1)} (esperado ${pct(val.fav60_alerted.expected, 1)}, n=${val.fav60_alerted.n}); sin alerta ${pct(val.fav60_not_alerted.upset_rate, 1)} (esperado ${pct(val.fav60_not_alerted.expected, 1)}, n=${val.fav60_not_alerted.n}).</li>` : ""}
+        </ul></div>`;
+    out.querySelectorAll(".game").forEach((el) => el.addEventListener("click", () => openGame(el.dataset.id)));
+  } catch (e) {
+    out.innerHTML = alertsHtml([{ level: "error", text: e.message }]);
+  }
+}
+
+// ---------------------------------------------------------------- Inteligencia de Mercado
+async function loadMarket() {
+  const out = $("#market-out");
+  out.innerHTML = `<div class="loading">Calculando…</div>`;
+  try {
+    const d = await api(`/api/market?season=${S.season}&week=${$("#week-select").value}`);
+    const cmp = d.comparison || {};
+    out.innerHTML = `
+      <div class="card"><h2>Modelo deportivo vs mercado · semana ${d.week}</h2>
+        <div class="table-wrap"><table><thead><tr><th>Partido</th><th>P(local) original</th><th>Deportiva v2</th><th>Mercado sin margen</th><th>Final</th><th>Diferencia dep.−mercado</th><th>Spread mercado (local)</th><th>Spread modelo (local)</th><th>Total mercado / modelo</th><th>Movimiento spread</th></tr></thead><tbody>
+          ${d.games.map((g) => { const b = (g.books || [])[0] || {}; const mv = (g.movement || {}).spread_change_home;
+            return `<tr class="click" data-id="${esc(g.game_id)}"><td>${esc(g.away)} @ ${esc(g.home)}</td><td>${pct(g.p_original == null ? null : g.p_original, 1)}</td><td>${pct(g.p_sport, 1)}</td><td>${pct(g.p_market, 1)}</td><td><b>${pct(g.p_final, 1)}</b></td>
+              <td style="color:${g.gap_sport_market != null && Math.abs(g.gap_sport_market) >= 0.08 ? "var(--warn)" : "inherit"}">${g.gap_sport_market == null ? "—" : sign(g.gap_sport_market * 100, 1) + " pp"}</td>
+              <td>${signedLine(b.spread_home != null ? b.spread_home : (g.nflverse ? g.nflverse.spread_home : null))}</td><td>${signedLine(g.model_spread_home == null ? null : Math.round(g.model_spread_home * 2) / 2)}</td>
+              <td>${fmt(b.total != null ? b.total : (g.nflverse || {}).total)} / ${fmt(g.model_total)}</td><td>${mv == null ? "—" : sign(mv, 1)}</td></tr>`; }).join("")}
+        </tbody></table></div>
+        <p class="small muted">Spreads en notación de apuesta (−3 = el local es favorito por 3). Diferencias ≥ 8 puntos porcentuales en amarillo. En partidos ya jugados el mercado es la línea de cierre (consenso nflverse). Movimiento: cambio del spread a favor del local desde la apertura (positivo = el mercado se movió hacia el local). Clic en un partido para ver casas e historial.</p></div>
+      <div class="card section"><h2>¿Quién pronostica mejor? (mismos ${((cmp.original || {}).games) || "—"} partidos de prueba, información previa al juego)</h2>
+        <div class="table-wrap"><table><thead><tr><th>Modelo</th><th>Brier</th><th>Log-loss</th><th>Acierto</th></tr></thead><tbody>
+          ${Object.values(cmp).map((m) => `<tr><td>${esc(m.label)}</td><td>${fmt(m.brier, 4)}</td><td>${fmt(m.log_loss, 4)}</td><td>${pct(m.accuracy, 1)}</td></tr>`).join("")}
+        </tbody></table></div>
+        <p class="small muted">Combinación final: logit(p) = ${fmt((d.combiner || {}).intercept, 3)} + ${fmt((d.combiner || {}).w_sport, 3)}·logit(deportiva) + ${fmt((d.combiner || {}).w_market, 3)}·logit(mercado), ajustada sólo con temporadas de validación. Como los pesos suman más de 1, la probabilidad final puede quedar más extrema que la deportiva y la de mercado cuando ambas apuntan al mismo lado (es lo que estimó la regresión en las temporadas de validación).
+          ${d.use_market ? "Se eligió en las temporadas de validación porque mejoró al modelo deportivo. En las temporadas de prueba la mejora tiene la misma dirección, pero no alcanza significancia estadística, y el mercado solo rindió igual o algo mejor (diferencia no significativa). Ver Auditoría." : "No se usa: no mejoró fuera de muestra."}
+          The Odds API: ${d.odds_api_enabled ? "activa" : "desactivada (defina NFLPP_ODDS_API_KEY para más casas)"}.</p></div>
+      <div class="card section"><h2>Método y límites</h2><ul class="clean">${d.method.map((m) => `<li>${esc(m)}</li>`).join("")}<li>${esc(d.limits)}</li></ul></div>
+      ${d.games.filter((g) => (g.books || []).length).map((g) => `<div class="card section"><h2>${esc(g.away)} @ ${esc(g.home)}</h2>${booksTable(g.books, g.home)}
+        <p class="small muted">Historial guardado: ${(g.history || []).length} captura(s). ${esc((g.sources || []).join(" · "))}</p></div>`).join("")}`;
+    out.querySelectorAll("tr.click").forEach((el) => el.addEventListener("click", () => openGame(el.dataset.id)));
+  } catch (e) {
+    out.innerHTML = alertsHtml([{ level: "error", text: e.message }]);
+  }
+}
+
+// ---------------------------------------------------------------- Auditoría
+async function loadAudit() {
+  const out = $("#audit-out");
+  out.innerHTML = `<div class="loading">Cargando…</div>`;
+  try {
+    const d = await api("/api/audit");
+    const ev = d.evaluation || {}, tt = ev.test_table || {}, vt = ev.val_table || {}, up = ev.upset || {}, lk = ev.leak || {};
+    const dec = Object.fromEntries((d.decisions || []).map((x) => [x.model, x]));
+    const row = (k, m) => `<tr><td class="wrap">${esc(m.label || k)}</td><td>${m.games}</td><td>${pct(m.accuracy, 1)}</td><td>${fmt(m.brier, 4)}</td><td>${fmt(m.log_loss, 4)}</td><td>${fmt(m.mae_points, 2)}</td><td>${fmt(m.rmse_points, 2)}</td>
+      <td>${vt[k] ? fmt(vt[k].log_loss, 4) : "—"}</td><td class="wrap">${k === "original" ? "Referencia" : dec[k] ? esc(dec[k].verdict) + ` (Δ log-loss ${sign(dec[k].d_log_loss * 1000, 1)} milésimas${dec[k].z != null ? ", z = " + fmt(dec[k].z, 2) : ""})` : ""}</td></tr>`;
+    const live = d.live || {};
+    const ver = live.by_version || {};
+    const same = live.same_games_v2;
+    const urow = (lbl, x) => (x ? `<tr><td>${lbl}</td><td>${x.alerts}</td><td>${pct(x.recall, 1)}</td><td>${pct(x.precision, 1)}</td><td>${pct(x.false_alarm_rate, 1)}</td></tr>` : "");
+    out.innerHTML = `
+      <div class="alert info">${esc(d.separation)}</div>
+      <div class="card section"><h2>Evaluación fuera de muestra · temporadas ${esc((ev.test_seasons || []).join(", "))} (${ev.n_same_games || "—"} partidos idénticos para todos)</h2>
+        <div class="table-wrap"><table><thead><tr><th>Modelo</th><th>Partidos</th><th>Acierto</th><th>Brier</th><th>Log-loss</th><th>MAE pts</th><th>RMSE pts</th><th>Log-loss validación</th><th class="wrap">Veredicto vs original</th></tr></thead><tbody>
+          ${Object.entries(tt).map(([k, m]) => row(k, m)).join("")}
+        </tbody></table></div>
+        <p class="small muted">Validación (selección de modelos): ${esc((ev.validation_seasons || []).join(", "))}. Modelo final elegido: <b>${esc(ev.final_model || "—")}</b>. Ensamble elegido en validación: ${esc(Object.keys(ev.ensemble_weights || {}).join(" + "))} — en prueba no superó al original, por eso no se usa. Una mejora sólo se declara superior si la prueba pareada partido a partido en las temporadas de prueba da |z| ≥ 1.96 (≈ 5% de significancia).</p>
+        ${(d.paired || []).length ? `<h3 class="section">Comparaciones clave (prueba pareada de log-loss)</h3><ul class="clean">${d.paired.map((x) => `<li>${esc(x.label)}: Δ ${sign(x.d * 1000, 1)} milésimas, z = ${fmt(x.z, 2)} → ${Math.abs(x.z) >= 1.96 ? (x.d < 0 ? "mejor (significativo)" : "peor (significativo)") : "diferencia no significativa"}</li>`).join("")}</ul>` : ""}
+      </div>
+      <div class="grid g2 section">
+        <div class="card"><h2>Calibración (prueba)</h2><div class="chart-box tall"><canvas id="audit-calib"></canvas></div></div>
+        <div class="card"><h2>Brier por temporada</h2><div class="table-wrap"><table><thead><tr><th>Temporada</th><th>Original</th><th>Deportivo v2</th><th>Ensamble</th><th>Mercado</th><th>Combinado</th></tr></thead><tbody>
+          ${Object.entries(ev.by_season || {}).map(([s, x]) => `<tr><td>${s}</td><td>${fmt(x.original, 4)}</td><td>${fmt(x.ridge_inj, 4)}</td><td>${fmt(x.deportivo_cal, 4)}</td><td>${fmt(x.market, 4)}</td><td>${fmt(x.combinado, 4)}</td></tr>`).join("")}
+        </tbody></table></div>
+        <h3 class="section">Corrección de fuga de información (modelo original)</h3>
+        <div class="table-wrap"><table><thead><tr><th>Backtest</th><th>Brier</th><th>Log-loss</th><th>Acierto</th></tr></thead><tbody>
+          <tr><td>Anterior (QB y clima reales, retrospectivo)</td><td>${fmt((lk.retrospectiva || {}).brier, 4)}</td><td>${fmt((lk.retrospectiva || {}).log_loss, 4)}</td><td>${pct((lk.retrospectiva || {}).accuracy, 1)}</td></tr>
+          <tr><td>Estricto (sólo información previa)</td><td>${fmt((lk.estricta || {}).brier, 4)}</td><td>${fmt((lk.estricta || {}).log_loss, 4)}</td><td>${pct((lk.estricta || {}).accuracy, 1)}</td></tr>
+        </tbody></table></div><p class="small muted">Las métricas publicadas antes eran algo optimistas; las de esta página usan el backtest estricto.</p></div>
+      </div>
+      <div class="grid g2 section">
+        <div class="card"><h2>Detección de sorpresas (prueba)</h2>
+          <div class="table-wrap"><table><thead><tr><th>Método</th><th>Alertas</th><th>Recall</th><th>Precisión</th><th>Falsas alarmas</th></tr></thead><tbody>
+            ${urow("Regla: favorito &lt; 60%", up.rule_60)}${urow("Detector de factores", up.detector)}</tbody></table></div>
+          <p class="small muted">Tasa de sorpresas: ${pct(up.upset_rate, 1)} en ${up.games || "—"} partidos. Log-loss probabilidad calibrada ${fmt(up.logloss_model_implied, 4)} vs detector ${fmt(up.logloss_detector, 4)} → ${up.adds_value ? "aporta" : "no aporta valor; se muestra sólo como contexto"}.</p></div>
+        <div class="card"><h2>Bajas individuales: coeficientes y disponibilidad</h2>
+          <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Puntos por unidad</th></tr></thead><tbody>
+            ${Object.entries(ev.injury_coef || {}).map(([k, c]) => `<tr><td class="wrap">${esc((d.inj_labels || {})[k] || k)}</td><td>${sign(c, 3)}</td></tr>`).join("")}</tbody></table></div>
+          <p class="small muted">Disponibilidad medida (${((ev.availability || {})["_n|*"] || 0).toLocaleString("es")} designaciones 2016–2026): Questionable juega ${pct((ev.availability || {})["Questionable|*"], 1)} (QB ${pct((ev.availability || {})["Questionable|qb"], 1)}), Doubtful ${pct((ev.availability || {})["Doubtful|*"], 1)}, Out ${pct((ev.availability || {})["Out|*"], 2)}.</p></div>
+      </div>
+      <div class="card section"><h2>Pronósticos en vivo (guardados antes del inicio)</h2>
+        <div class="table-wrap"><table><thead><tr><th>Versión</th><th>Pronósticos guardados</th><th>Partidos</th><th>Finalizados</th><th>Acierto</th><th>Brier</th><th>Log-loss</th><th>MAE pts</th></tr></thead><tbody>
+          ${Object.entries(ver).map(([k, x]) => `<tr><td>${esc(k)}</td><td>${x.forecasts}</td><td>${x.games}</td><td>${x.finished}</td><td>${pct(x.accuracy, 1)}</td><td>${fmt(x.brier, 4)}</td><td>${fmt(x.log_loss, 4)}</td><td>${fmt(x.mae_points, 2)}</td></tr>`).join("")}
+        </tbody></table></div>
+        ${same && same.games ? `<h3 class="section">Mismos partidos en vivo (v2: ${same.games})</h3><div class="table-wrap"><table><thead><tr><th>Modelo</th><th>Acierto</th><th>Brier</th><th>Log-loss</th></tr></thead><tbody>
+          ${Object.values(same.models).map((m) => `<tr><td>${esc(m.label)}</td><td>${pct(m.accuracy, 1)}</td><td>${fmt(m.brier, 4)}</td><td>${fmt(m.log_loss, 4)}</td></tr>`).join("")}</tbody></table></div>`
+          : `<p class="small muted">Todavía no hay partidos finalizados pronosticados por la versión 2. La comparación en vivo de original, deportivo, mercado y final se llenará automáticamente.</p>`}
+      </div>
+      <div class="card section"><h2>Versiones de cada pronóstico</h2>
+        <div class="table-wrap"><table><thead><tr><th>Partido</th><th>Semana</th><th>Versiones</th><th>Primera</th><th>Última</th><th>P(local) primera → última</th><th>Modelos</th></tr></thead><tbody>
+          ${(live.versions || []).slice(0, 40).map((x) => `<tr class="click" data-id="${esc(x.game_id)}"><td>${esc(x.away)} @ ${esc(x.home)}</td><td>${x.week}</td><td>${x.n}</td><td>${esc(new Date(x.first_at).toLocaleString("es"))}</td><td>${esc(new Date(x.last_at).toLocaleString("es"))}</td><td>${pct(x.p_first, 1)} → ${pct(x.p_last, 1)}</td><td>${esc(x.model_versions.join(", "))}</td></tr>`).join("")}
+        </tbody></table></div>
+        <div id="audit-versions" class="section"></div>
+        <p class="small muted">Cada cambio en los datos (lesiones, QB, clima, líneas) genera una versión nueva con fecha y hora; para medir la precisión se usa la última versión guardada antes del inicio. Clic en un partido para ver todas sus versiones.</p></div>
+      <div class="card section"><h2>Calidad de los datos</h2><p>Estado: <b>${esc((d.data_quality || {}).quality)}</b>${((d.data_quality || {}).stale || []).length ? " · revisar: " + esc(d.data_quality.stale.join(", ")) : ""}</p></div>`;
+    out.querySelectorAll("tr.click").forEach((el) => el.addEventListener("click", () => auditVersions(el.dataset.id)));
+    const colors = { original: "#8b98b3", ridge_inj: "#3fa7ff", market: "#fbbf24", combinado: "#34d399" };
+    chart("audit-calib", {
+      type: "line",
+      data: { datasets: [...Object.entries(colors).filter(([k]) => tt[k]).map(([k, c]) => ({ label: tt[k].label, data: (tt[k].calibration || []).map((b) => ({ x: b.pred * 100, y: b.obs * 100 })), borderColor: c, backgroundColor: c })),
+        { label: "Perfecta", data: [{ x: 50, y: 50 }, { x: 100, y: 100 }], borderColor: "#475569", borderDash: [4, 4], pointRadius: 0 }] },
+      options: { maintainAspectRatio: false, parsing: false, plugins: { legend: { position: "bottom" } },
+        scales: { x: { type: "linear", min: 50, max: 100, title: { display: true, text: "Prob. predicha del favorito (%)" } }, y: { min: 40, max: 100, title: { display: true, text: "Frecuencia observada (%)" } } } },
+    });
+  } catch (e) {
+    out.innerHTML = alertsHtml([{ level: "error", text: e.message }]);
+  }
+}
+async function auditVersions(id) {
+  const box = $("#audit-versions");
+  box.innerHTML = `<div class="loading">Cargando…</div>`;
+  try {
+    const d = await api(`/api/audit/game/${encodeURIComponent(id)}`);
+    box.innerHTML = `<h3>${esc(id)}</h3><div class="table-wrap"><table><thead><tr><th>Guardado</th><th>Versión</th><th>Estado</th><th>Proyección L-V</th><th>P(local) publicada</th><th>Deportiva</th><th>Mercado</th><th>Original</th><th>Antes del inicio</th></tr></thead><tbody>
+      ${d.versions.map((x) => `<tr><td>${esc(new Date(x.created_at).toLocaleString("es"))}</td><td>${esc(x.model_version)}</td><td>${esc(x.status)}</td><td>${fmt(x.pred_home)}-${fmt(x.pred_away)}</td><td>${pct(x.p_home, 1)}</td><td>${pct(x.p_sport, 1)}</td><td>${pct(x.p_market, 1)}</td><td>${pct(x.p_original, 1)}</td><td>${x.pregame ? "Sí" : "No"}</td></tr>`).join("")}
+    </tbody></table></div>`;
+  } catch (e) {
+    box.innerHTML = alertsHtml([{ level: "error", text: e.message }]);
+  }
 }
 
 // ---------------------------------------------------------------- comparador
@@ -447,7 +729,7 @@ async function runSim(onlyPlayers) {
   const body = simBody();
   if (body.home === body.away) { alert("Elija dos equipos distintos."); return; }
   const outEl = $("#sim-out");
-  outEl.innerHTML = `<div class="loading">Simulando 10,000 partidos…</div>`;
+  outEl.innerHTML = `<div class="loading">Simulando ${nSims()} partidos…</div>`;
   try {
     const r = await api("/api/simulate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const kp = r.key_players || {};

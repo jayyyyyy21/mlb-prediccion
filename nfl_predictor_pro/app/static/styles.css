@@ -144,3 +144,8 @@ footer { max-width: 1280px; margin: 20px auto; padding: 0 16px 30px; color: var(
 }
 .upset-star { color: var(--warn); font-weight: 900; margin-left: 2px; }
 .pill.upset { color: var(--warn); border-color: rgba(251, 191, 36, .5); }
+
+.v2line { margin-top: 6px; }
+tr.click { cursor: pointer; }
+tr.click:hover { background: rgba(63, 167, 255, .06); }
+.game.radar .pts { color: var(--warn); }

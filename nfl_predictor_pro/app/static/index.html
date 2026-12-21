@@ -11,11 +11,14 @@
 <body>
 <header class="top">
   <div class="top-inner">
-    <div class="brand"><div class="logo">NFL</div><div>NFL PREDICTOR PRO<small>Pronósticos estadísticos · sin cuotas de apuestas</small></div></div>
+    <div class="brand"><div class="logo">NFL</div><div>NFL PREDICTOR PRO<small>Pronósticos estadísticos · modelo deportivo independiente del mercado</small></div></div>
     <nav class="tabs" id="tabs">
       <button data-view="dashboard" class="active">Pronósticos</button>
       <button data-view="compare">Comparador</button>
       <button data-view="simulator">Simulador</button>
+      <button data-view="radar">Radar de Underdogs</button>
+      <button data-view="market">Inteligencia de Mercado</button>
+      <button data-view="audit">Auditoría de Predicciones</button>
       <button data-view="history">Historial y precisión</button>
       <button data-view="method">Metodología</button>
     </nav>
@@ -68,11 +71,26 @@
       <div class="toolbar" style="margin-top:12px">
         <button class="btn secondary" id="sim-swap">Cambiar local ↔ visitante</button>
         <button class="btn secondary" id="sim-load">Cargar jugadores</button>
-        <button class="btn" id="sim-run">Ejecutar pronóstico (10,000 simulaciones)</button>
+        <button class="btn" id="sim-run">Ejecutar pronóstico</button>
       </div>
       <div class="grid g2" id="sim-players"></div>
     </div>
     <div id="sim-out" class="section"></div>
+  </section>
+
+  <section class="view" id="view-radar">
+    <div class="toolbar"><h1 style="margin:0 8px 0 0">Radar de Underdogs</h1><select class="wk-mirror" data-target="radar" aria-label="Semana"></select></div>
+    <div id="radar-out"><div class="loading">Cargando…</div></div>
+  </section>
+
+  <section class="view" id="view-market">
+    <div class="toolbar"><h1 style="margin:0 8px 0 0">Inteligencia de Mercado</h1><select class="wk-mirror" data-target="market" aria-label="Semana"></select></div>
+    <div id="market-out"><div class="loading">Cargando…</div></div>
+  </section>
+
+  <section class="view" id="view-audit">
+    <h1>Auditoría de Predicciones</h1>
+    <div id="audit-out"><div class="loading">Cargando…</div></div>
   </section>
 
   <section class="view" id="view-history">
@@ -89,8 +107,9 @@
 <footer>
   Datos: <a href="https://github.com/nflverse/nflverse-data" target="_blank" rel="noopener">nflverse</a> (CC-BY 4.0),
   charting de <a href="https://ftndata.com" target="_blank" rel="noopener">FTN Data</a> vía nflverse (CC-BY-SA 4.0),
-  estado de lesiones de ESPN (no oficial), clima de <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a>.
-  Herramienta de análisis estadístico; no usa ni muestra cuotas de apuestas. Los pronósticos son estimaciones con incertidumbre.
+  estado de lesiones, depth chart y líneas de DraftKings de ESPN (no oficial), clima de <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a>, weather.gov y MET Norway.
+  El modelo deportivo no usa cuotas de apuestas; las líneas sólo se muestran en Inteligencia de Mercado y se combinan con el modelo
+  únicamente porque la combinación se validó fuera de muestra. Los pronósticos son estimaciones con incertidumbre, no garantías.
 </footer>
 <script src="/static/app.js"></script>
 </body>

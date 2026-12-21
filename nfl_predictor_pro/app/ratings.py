@@ -41,6 +41,8 @@ METRICS: dict[str, tuple[str, str | None]] = {
     "pass_ypg": ("pass_yds", None),
     "rush_ypg": ("rush_yds", None),
     "blitz_rate": ("blitz_db", "charted_db"),
+    "blitz_epa": ("blitz_epa_sum", "blitz_db"),
+    "st": ("st_epa", None),
 }
 
 
@@ -55,6 +57,12 @@ class Ratings:
     deff: dict[str, float]
     home: float
     n_eff: dict[str, float] = field(default_factory=dict)
+    sigma: float = float("nan")   # desviación residual por partido (unidades de la métrica)
+    lam: float = 0.0
+
+    def se(self, team: str) -> float:
+        """Error estándar aproximado del rating de un equipo (ofensiva o defensa)."""
+        return self.sigma / np.sqrt(self.n_eff.get(team, 0.0) + self.lam)
 
     def expected(self, off_team: str, def_team: str, loc: int = 0) -> float:
         return self.mu + self.off.get(off_team, 0.0) + self.deff.get(def_team, 0.0) + self.home * loc
@@ -115,12 +123,16 @@ def fit_metric(tg: pd.DataFrame, metric: str, now_t: float, half_life: float, la
     reg[2 * k] = lam_home
     beta = np.linalg.solve(A + np.diag(reg), b)
     n_off = np.bincount(oi, weights=w, minlength=k)
+    fitted = beta[oi] + beta[k + di] + beta[2 * k] * loc
+    wn = w / sw  # peso temporal sin el factor de volumen (para la varianza por partido)
+    sigma = float(np.sqrt(np.sum(wn * sw * (yc - fitted) ** 2) / np.sum(wn)))
     return Ratings(
         mu=mu,
         off={t: float(beta[i]) for t, i in TEAM_IDX.items()},
         deff={t: float(beta[k + i]) for t, i in TEAM_IDX.items()},
         home=float(beta[2 * k]),
         n_eff={t: float(n_off[i]) for t, i in TEAM_IDX.items()},
+        sigma=sigma, lam=lam,
     )
 
 

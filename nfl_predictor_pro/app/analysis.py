@@ -186,17 +186,43 @@ def tactical_matchups(snap: Snapshot, tgd: pd.DataFrame, off_team: str, def_team
         edge = sign * (zo[off_team] + zd[def_team])  # zd alto = la defensa permite más
         r_off = _rank(snap, metric, off_team, "off", higher_good)
         r_def = _rank(snap, metric, def_team, "def", not higher_good)
-        if edge > 1.0:
+        # Incertidumbre: error estándar de cada rating (muestra y regresión a la media), en unidades z.
+        rt = snap.get(metric)
+        offs = np.array([rt.off[t] for t in TEAMS]); defs = np.array([rt.deff[t] for t in TEAMS])
+        se = float(np.hypot(rt.se(off_team) / (offs.std() or 1), rt.se(def_team) / (defs.std() or 1)))
+        significant = bool(np.isfinite(se) and abs(edge) > 1.645 * se)
+        # Magnitud en puntos (sólo métricas en EPA por jugada: EPA ≈ puntos)
+        raw = rt.off[off_team] + rt.deff[def_team]
+        points = {"pepa": raw * 36, "repa": raw * 26}.get(metric)
+        if edge > 1.0 and significant:
             adv, txt = off_team, f"Ventaja para la ofensiva de {off_team}"
-        elif edge < -1.0:
+        elif edge < -1.0 and significant:
             adv, txt = def_team, f"Ventaja para la defensa de {def_team}"
+        elif abs(edge) > 1.0:
+            adv, txt = None, "Ventaja aparente, pero dentro del margen de incertidumbre"
         else:
             adv, txt = None, "Enfrentamiento equilibrado"
         items.append({
             "metric": metric, "title": title, "description": desc, "edge": round(edge, 2), "advantage": adv,
-            "summary": txt, "off_rank": r_off, "def_rank": r_def,
-            "detail": f"Ofensiva {off_team}: puesto {r_off} de 32 · Defensa {def_team}: puesto {r_def} de 32 (1 = mejor)",
+            "summary": txt, "off_rank": r_off, "def_rank": r_def, "se": round(se, 2),
+            "ci90": [round(edge - 1.645 * se, 2), round(edge + 1.645 * se, 2)], "significant": significant,
+            "points": round(points, 1) if points is not None else None,
+            "detail": (f"Ofensiva {off_team}: puesto {r_off} de 32 · Defensa {def_team}: puesto {r_def} de 32 (1 = mejor). "
+                       f"Magnitud {edge:+.2f} DE (IC 90%: {edge - 1.645 * se:+.2f} a {edge + 1.645 * se:+.2f})"
+                       + (f" ≈ {points:+.1f} pts esperados" if points is not None else "")),
         })
+    st = snap.get("st")
+    if st is not None:
+        val = st.off[off_team] + st.deff[def_team]
+        se = float(np.hypot(st.se(off_team), st.se(def_team)))
+        sig = abs(val) > 1.645 * se
+        items.append({"metric": "st", "title": "Equipos especiales", "edge": round(val, 2), "se": round(se, 2),
+                      "significant": bool(sig), "points": round(val, 1),
+                      "advantage": (off_team if val > 0 else def_team) if sig else None,
+                      "description": "EPA esperado de patadas, despejes y devoluciones (ajustado por rival)",
+                      "summary": (f"{off_team if val > 0 else def_team} tiene ventaja en equipos especiales ({abs(val):.1f} pts)"
+                                  if sig else f"Sin ventaja clara en equipos especiales ({val:+.1f} pts, ±{1.645 * se:.1f})"),
+                      "detail": "Mide el valor neto en puntos de las jugadas de equipos especiales."})
 
     rows = tgd[(tgd["season"] == season) & (tgd["week"] < before_week)]
     # Ritmo: posesiones y jugadas por partido

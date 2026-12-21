@@ -91,6 +91,16 @@ def team_game_stats(pbp: pd.DataFrame, ftn: pd.DataFrame | None = None) -> pd.Da
     for col in ("charted_db", "blitz_db", "blitz_epa_sum"):
         if col not in g.columns:
             g[col] = np.nan
+
+    # Equipos especiales: EPA de las jugadas de equipos especiales a favor del equipo
+    # (como equipo con posesión) menos el EPA cedido (como defensa).
+    if "special" in p.columns:
+        st = pbp[(pd.to_numeric(pbp["special"], errors="coerce") == 1) & pbp["epa"].notna()
+                 & pbp["posteam"].notna() & pbp["defteam"].notna()]
+        st_for = st.groupby(["game_id", "posteam"])["epa"].sum()
+        st_against = st.groupby(["game_id", "defteam"])["epa"].sum()
+        st_against.index = st_against.index.set_names(["game_id", "posteam"])
+        g = g.join((st_for.sub(st_against, fill_value=0)).rename("st_epa"))
     g = g.reset_index().rename(columns={"posteam": "team"})
     return g
 
@@ -122,3 +132,44 @@ def build_team_games(schedule: pd.DataFrame, stats: pd.DataFrame) -> pd.DataFram
     tg["loc"] = np.where(tg["neutral"] == 1, 0, np.where(tg["is_home"] == 1, 1, -1))
     tg = tg.merge(stats, on=["game_id", "team"], how="left")
     return tg.sort_values(["gameday", "game_id", "is_home"]).reset_index(drop=True)
+
+
+def player_game_stats(pbp: pd.DataFrame) -> pd.DataFrame:
+    """Uso y producción por jugador y partido (para el impacto individual de las bajas).
+
+    Ofensiva: objetivos, acarreos y EPA generado. Defensa: presiones (capturas y
+    golpes al QB), intercepciones y pases defendidos. Las participaciones se
+    expresan después como proporción del total del equipo.
+    """
+    rows = []
+    base = pbp[pbp["posteam"].notna() & pbp["epa"].notna()]
+    for col, kind, team_col in (("receiver_player_id", "targets", "posteam"), ("rusher_player_id", "carries", "posteam")):
+        if col not in base.columns:
+            continue
+        x = base[base[col].notna()]
+        x = x[(pd.to_numeric(x["pass"], errors="coerce") == 1) if kind == "targets" else (pd.to_numeric(x["rush"], errors="coerce") == 1)]
+        agg = x.groupby(["game_id", team_col, col]).agg(n=("epa", "size"), epa=("epa", "sum")).reset_index()
+        agg.columns = ["game_id", "team", "gsis_id", f"{kind}", f"{kind}_epa"]
+        rows.append(agg)
+    off = None
+    for r in rows:
+        off = r if off is None else off.merge(r, on=["game_id", "team", "gsis_id"], how="outer")
+    d_parts = []
+    weights = {"sack_player_id": 1.0, "half_sack_1_player_id": 0.5, "half_sack_2_player_id": 0.5,
+               "qb_hit_1_player_id": 1.0, "qb_hit_2_player_id": 1.0}
+    for col, w in weights.items():
+        if col in pbp.columns:
+            x = pbp[pbp[col].notna() & pbp["defteam"].notna()]
+            d_parts.append(pd.DataFrame({"game_id": x["game_id"], "team": x["defteam"], "gsis_id": x[col], "pressures": w}))
+    for col in ("interception_player_id", "pass_defense_1_player_id", "pass_defense_2_player_id"):
+        if col in pbp.columns:
+            x = pbp[pbp[col].notna() & pbp["defteam"].notna()]
+            d_parts.append(pd.DataFrame({"game_id": x["game_id"], "team": x["defteam"], "gsis_id": x[col], "coverage_plays": 1.0}))
+    deff = pd.concat(d_parts).groupby(["game_id", "team", "gsis_id"]).sum(numeric_only=True).reset_index() if d_parts else None
+    out = off if deff is None else (deff if off is None else off.merge(deff, on=["game_id", "team", "gsis_id"], how="outer"))
+    if out is None:
+        return pd.DataFrame()
+    for c in ("targets", "targets_epa", "carries", "carries_epa", "pressures", "coverage_plays"):
+        if c not in out.columns:
+            out[c] = 0.0
+    return out.fillna(0.0)
