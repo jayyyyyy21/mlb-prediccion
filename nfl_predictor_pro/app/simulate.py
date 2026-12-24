@@ -242,5 +242,7 @@ def simulate_v2(mu_a: float, mu_b: float, drives: float, sd_a: float, sd_b: floa
         "p_ot": float(np.mean(reg_a == reg_b)), "ot_ties": 0,
         "top_scores": [{"a": int(pairs[i, 0]), "b": int(pairs[i, 1]), "p": float(counts[i] / n)} for i in top],
         "margin_hist": {"edges": hist_edges.tolist(), "counts": (mh / n).round(4).tolist()},
+        # Probabilidad de cada margen exacto (A − B) entre −35 y +35, para líneas concretas.
+        "margin_pmf": {int(k): float(np.mean(margin == k)) for k in range(-35, 36)},
         "total_hist": {"edges": th_edges.tolist(), "counts": (th / n).round(4).tolist()},
     }
