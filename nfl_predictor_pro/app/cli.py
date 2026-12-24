@@ -41,7 +41,9 @@ def main() -> None:
     if args.cmd in ("init", "evaluate"):
         from .v2model import train_and_evaluate
         r = train_and_evaluate()
-        print(json.dumps({k: r[k] for k in ("final_model", "test_table", "upset", "leak", "injury_coef")},
+        from .weather_effect import estimate
+        r["weather_effect"] = estimate()
+        print(json.dumps({k: r[k] for k in ("final_model", "test_table", "upset", "leak", "injury_coef", "weather_effect")},
                          indent=1, ensure_ascii=False, default=float))
     if args.cmd == "predict":
         from .config import CURRENT_SEASON

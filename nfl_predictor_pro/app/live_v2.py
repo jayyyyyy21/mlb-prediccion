@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 
-from . import db, ensemble, v2model
+from . import db, ensemble, v2model, weather_effect
 from .critic import critique
 from .pregame import INJ_LABELS, injury_features, unit_of
 from .simulate import simulate_v2
@@ -124,6 +124,9 @@ def predict(engine, game: dict, home: str, away: str, season: int, week: int, f_
     inj_split = {"off_home": split(fi_h, False), "def_home": split(fi_a, True),
                  "off_away": split(fi_a, False), "def_away": split(fi_h, True)}
     mu_h, mu_a = max(base_h + inj_pts_h, 3.0), max(base_a + inj_pts_a, 3.0)
+    rain = weather_effect.adjustment(wx, bool(game.get("played")))
+    if rain and rain["points_each"]:
+        mu_h, mu_a = max(mu_h + rain["points_each"], 3.0), max(mu_a + rain["points_each"], 3.0)
     qpts_h = engine._qb_points(qsnap, home, sport.pm); qpts_a = engine._qb_points(qsnap, away, sport.pm)
     sc_h = qb_scenarios(engine, home, inj_h, qpts_h, avail); sc_a = qb_scenarios(engine, away, inj_a, qpts_a, avail)
     scenarios = [(ph * pa, dh, da) for (ph, dh, _), (pa, da, _) in itertools.product(sc_h, sc_a)]
@@ -196,7 +199,8 @@ def predict(engine, game: dict, home: str, away: str, season: int, week: int, f_
     out = {
         "version": v2model.MODEL_VERSION, "model_created_at": b.get("created_at"),
         "sport": {"home_points": exp_h, "away_points": exp_a, "base_home": base_h, "base_away": base_a,
-                  "inj_points_home": inj_pts_h, "inj_points_away": inj_pts_a, "inj_split": inj_split, "p_home": p_sport},
+                  "inj_points_home": inj_pts_h, "inj_points_away": inj_pts_a, "inj_split": inj_split, "p_home": p_sport,
+                  "rain": rain},
         "market": mk, "p_market": p_market, "p_final": p_final, "final_source": final_src,
         "p_home": p_final * (1 - p_tie), "p_away": (1 - p_final) * (1 - p_tie), "p_tie": p_tie,
         "p_original": p_original, "sim": sim, "vulnerability": vuln,

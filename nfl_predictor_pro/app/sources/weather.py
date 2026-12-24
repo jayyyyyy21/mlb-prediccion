@@ -159,7 +159,9 @@ def _metno(lat: float, lon: float, kickoff_utc: datetime, now: datetime) -> dict
         "temp_f": round(temp_c * 9 / 5 + 32, 1) if temp_c is not None else None,
         "wind_mph": round(wind_ms * 2.23694, 1) if wind_ms is not None else None,
         "gust_mph": None,
-        "precip_prob": None,
+        # MET no publica probabilidad: se usa la fracción de horas de juego con ≥0.1 mm pronosticados.
+        "precip_prob": (100.0 * sum(1 for x in rain if x is not None and x >= 0.1) / len([x for x in rain if x is not None])
+                        if any(x is not None for x in rain) else None),
         "precip_mm": _avg(rain),
         "conditions": (game[0].get("next_1_hours") or {}).get("summary", {}).get("symbol_code"),
         "source": "MET Norway (pronóstico, CC BY 4.0)",

@@ -76,3 +76,17 @@ def test_simulate_v2_symmetric():
     r = simulate_v2(22.0, 22.0, 11.0, 9.5, 9.5, 0.0, n=40000, seed=11)
     assert abs(r["p_a"] - r["p_b"]) < 0.02
     assert np.isfinite(r["margin_sd"])
+
+
+def test_weather_parse_and_adjustment(monkeypatch):
+    from app import weather_effect as we
+    assert we.parse("Rain Temp: 53° F, Humidity: 87%") == (True, False)
+    assert we.parse("Cloudy, 20% chance of rain Temp: 50° F") == (False, False)
+    assert we.parse("Light snow Temp: 28° F") == (False, True)
+    monkeypatch.setattr(we, "effect", lambda: {"adopted": True, "coef_total": -6.0, "coef_se": 1.0, "n_rain": 100})
+    adj = we.adjustment({"outdoor": True, "precip_prob": 50, "temp": 55}, played=False)
+    assert adj["total"] == pytest.approx(-3.0) and adj["points_each"] == pytest.approx(-1.5)
+    assert we.adjustment({"outdoor": False, "precip_prob": 90, "temp": 55}, played=False) is None
+    assert we.adjustment({"outdoor": True, "precip_prob": 90, "temp": 55}, played=True) is None
+    snow = we.adjustment({"outdoor": True, "precip_prob": 90, "temp": 28}, played=False)
+    assert snow["total"] == 0 and snow["snow"]

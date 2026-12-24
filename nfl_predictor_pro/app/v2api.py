@@ -10,7 +10,7 @@ import math
 import numpy as np
 import pandas as pd
 
-from . import db, live_v2, v2model
+from . import db, live_v2, v2model, weather_effect
 from .pregame import INJ_LABELS
 
 PROB_LABELS = {
@@ -214,6 +214,7 @@ def audit(engine) -> dict:
             extra.append({"label": txt, **z})
     return {
         "evaluation": ev, "decisions": decisions, "paired": extra, "live": live, "inj_labels": INJ_LABELS,
+        "weather_effect": weather_effect.effect(),
         "data_quality": live_v2.data_quality(),
         "separation": ("La evaluación fuera de muestra (backtest estricto) reconstruye cada partido con información previa al "
                        "juego: QB esperado según la última titularidad y el reporte final, clima observado con el ruido de un "

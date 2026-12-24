@@ -76,7 +76,7 @@ def pbp(season: int, max_age_hours: float | None) -> pd.DataFrame:
         "penalty", "two_point_attempt", "play", "special", "special_teams_play",
         "receiver_player_id", "rusher_player_id", "sack_player_id", "half_sack_1_player_id", "half_sack_2_player_id",
         "qb_hit_1_player_id", "qb_hit_2_player_id", "interception_player_id", "pass_defense_1_player_id",
-        "pass_defense_2_player_id", "pass_attempt", "rush_attempt", "complete_pass",
+        "pass_defense_2_player_id", "pass_attempt", "rush_attempt", "complete_pass", "weather",
     ]
     df = pd.read_csv(path, low_memory=False, usecols=lambda c: c in cols)
     for col in ("posteam", "defteam", "home_team", "away_team", "td_team"):

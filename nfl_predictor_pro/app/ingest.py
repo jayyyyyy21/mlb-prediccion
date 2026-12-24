@@ -5,7 +5,7 @@ import logging
 
 import pandas as pd
 
-from . import db
+from . import db, weather_effect
 from .config import CURRENT_SEASON, FIRST_SEASON
 from .features import player_game_stats, qb_game_stats, team_game_stats
 from .sources import espn, nflverse, odds
@@ -18,6 +18,7 @@ def _season_stats(season: int, max_age: float | None) -> tuple[pd.DataFrame, pd.
     ftn = nflverse.ftn_charting(season, max_age)
     players = player_game_stats(pbp)
     players["season"] = season
+    db.write_df(weather_effect.game_weather_from_pbp(pbp, season), "game_weather", replace_where=("season", [season]))
     return team_game_stats(pbp, ftn), qb_game_stats(pbp), players
 
 
@@ -35,6 +36,9 @@ def update_all(seasons: list[int] | None = None, refresh_hours: float = 3) -> di
     db.write_df(teams, "teams")
     db.mark_source("nflverse_teams", len(teams))
 
+    if not db.table_exists("game_weather"):
+        n = weather_effect.backfill(seasons)
+        report["clima_historico"] = f"{n} partidos"
     have = set()
     # Se reprocesa todo si faltan las columnas/tablas añadidas en la versión 2.
     if db.table_exists("team_stats") and db.table_exists("player_games") and \

@@ -111,7 +111,18 @@ METHODOLOGY = [
         ],
     },
     {
-        "title": "11. Operación y auditoría",
+        "title": "11. Clima: viento, frío y lluvia",
+        "body": [
+            "Viento (mph por encima de 10) y frío (°F por debajo de 40) son variables del modelo de puntos desde la versión 1, con coeficientes calibrados.",
+            "Lluvia: la descripción del clima de cada partido publicada por nflverse (p. ej. 'Rain Temp: 53° F') marca 112 partidos al aire libre con lluvia entre 2019 y 2026. En ellos el total real quedó 6.7 ± 1.2 pts por debajo de la proyección del modelo deportivo; sin precipitación, −0.2.",
+            "Validación: el coeficiente estimado sólo con 2019–2021 (−4.6 pts, 41 partidos) redujo el error absoluto del total en los 71 partidos con lluvia de 2022–2026 de 12.2 a 10.3 pts (prueba pareada z = −4.2). Se adopta; en producción se usa el estimado con todas las temporadas.",
+            "En vivo: ajuste = coeficiente × probabilidad de precipitación del pronóstico durante el partido (Open-Meteo o weather.gov; con MET Norway, la fracción de horas con ≥0.1 mm), repartido igual entre ambos equipos. Mueve el total y casi no cambia la probabilidad de victoria: en la historia la lluvia no comprimió el margen.",
+            "Nieve (≤33 °F con precipitación): 18 partidos, residuo +0.3 ± 2.8 pts, sin efecto medible; no se ajusta. Partidos ya jugados: no se aplica la lluvia observada (sería información posterior).",
+            "Limitación: la evaluación usa la lluvia observada, como si el pronóstico fuera perfecto. En vivo la ganancia es menor cuanto más incierto es el pronóstico.",
+        ],
+    },
+    {
+        "title": "12. Operación y auditoría",
         "body": [
             "Actualización automática cada NFLPP_AUTO_UPDATE_HOURS horas; cada fuente registra fecha, filas y estado. Si una fuente falla se conserva el último dato válido y se muestra una alerta; si un dato supera su antigüedad máxima (p. ej. lesiones ESPN 12 h, líneas 12 h) se marca como desactualizado.",
             "Cada pronóstico de un partido futuro se guarda como versión nueva cuando cambian sus datos (modelo, probabilidades deportiva/mercado/final/original, estado). La precisión en vivo usa la última versión anterior al inicio y se reporta por versión de modelo, separada del backtest.",

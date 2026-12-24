@@ -188,7 +188,7 @@ function gameCard(r) {
     <div class="game-foot">${confPill(r.confidence)} ${statusPill(r.status)}${u.flag ? ` <span class="pill upset">* Puede perder ${esc(u.favorite)}</span>` : ""}
       <span>Marcador: ${esc(g.away)} ${p.score_away}-${p.score_home} ${esc(g.home)} · Total ${fmt(p.total)}</span>${real}</div>
     ${p.p_final != null && (p.p_final >= 0.5) !== (p.home_points >= p.away_points) ? `<div class="game-foot v2line"><span class="pill upset">Marcador y probabilidad final no coinciden</span></div>` : ""}
-    ${p.p_final != null ? `<div class="game-foot v2line"><span>P(${esc(g.home)}): deportiva ${pct(p.p_sport)} · mercado ${pct(p.p_market)} · final ${pct(p.p_final)}</span>${vulnChip(r)}</div>` : ""}
+    ${p.p_final != null ? `<div class="game-foot v2line"><span>P(${esc(g.home)}): deportiva ${pct(p.p_sport)} · mercado ${pct(p.p_market)} · final ${pct(p.p_final)}</span>${vulnChip(r)}${r.v2 && r.v2.sport && r.v2.sport.rain && r.v2.sport.rain.total ? `<span class="pill" title="${esc(r.v2.sport.rain.text)}">Lluvia ${pct(r.v2.sport.rain.p_rain)} · total ${sign(r.v2.sport.rain.total, 1)}</span>` : ""}</div>` : ""}
   </div>`;
 }
 
@@ -294,7 +294,7 @@ function renderPrediction(el, r, key) {
   const favP = Math.max(p.p_home, p.p_away);
   const wx = r.weather || {};
   const wxTxt = wx.outdoor
-    ? (wx.known ? `${fmt(wx.temp, 0)}°F, viento ${fmt(wx.wind, 0)} mph (${esc(wx.source)})` : "Clima no disponible")
+    ? (wx.known ? `${fmt(wx.temp, 0)}°F, viento ${fmt(wx.wind, 0)} mph${wx.precip_prob != null ? `, precipitación ${fmt(wx.precip_prob, 0)}%` : ""} (${esc(wx.source)})` : "Clima no disponible")
     : "Estadio cerrado";
   el.innerHTML = `
   <div class="card">
@@ -317,6 +317,7 @@ function renderPrediction(el, r, key) {
       <div class="kpi"><div class="l">Clima</div><div class="v" style="font-size:13px">${wxTxt}</div></div>
       <div class="kpi"><div class="l">Simulaciones</div><div class="v">${sim.n_sims.toLocaleString("es")}</div></div>
     </div>
+    ${r.v2 && r.v2.sport && r.v2.sport.rain ? `<div class="alert info" style="margin-top:10px"><b>Clima en la proyección:</b> ${esc(r.v2.sport.rain.text)}</div>` : ""}
     ${r.historical_bucket ? `<div class="small muted" style="margin-top:10px">${esc(r.historical_bucket.text)}</div>` : ""}
     ${r.upset_risk && r.upset_risk.flag ? `<div class="alert warn" style="margin-top:10px"><b><span class="upset-star">*</span> Puede perder ${esc(r.upset_risk.favorite)}.</b> ${esc(r.upset_risk.reasons.join(". "))}.${r.upset_risk.hist_loss_below != null ? ` Históricamente, favoritos con menos de ${pct(r.upset_risk.threshold)} perdieron el ${pct(r.upset_risk.hist_loss_below)} de las veces.` : ""}</div>` : ""}
   </div>
@@ -606,6 +607,13 @@ async function loadAudit() {
             ${Object.entries(ev.injury_coef || {}).map(([k, c]) => `<tr><td class="wrap">${esc((d.inj_labels || {})[k] || k)}</td><td>${sign(c, 3)}</td></tr>`).join("")}</tbody></table></div>
           <p class="small muted">Disponibilidad medida (${((ev.availability || {})["_n|*"] || 0).toLocaleString("es")} designaciones 2016–2026): Questionable juega ${pct((ev.availability || {})["Questionable|*"], 1)} (QB ${pct((ev.availability || {})["Questionable|qb"], 1)}), Doubtful ${pct((ev.availability || {})["Doubtful|*"], 1)}, Out ${pct((ev.availability || {})["Out|*"], 2)}.</p></div>
       </div>
+      ${d.weather_effect ? `<div class="card section"><h2>Clima: efecto de la lluvia en los puntos</h2>
+        <p>Con lluvia, el total real quedó <b>${sign(d.weather_effect.coef_total, 1)} ± ${fmt(d.weather_effect.coef_se, 1)} pts</b> respecto a la proyección del modelo deportivo (${d.weather_effect.n_rain} partidos al aire libre, ${d.weather_effect.seasons.join("–")}); sin precipitación, ${sign(d.weather_effect.dry_mean_res, 2)}.</p>
+        <ul class="clean"><li>Coeficiente estimado sólo en validación: ${sign(d.weather_effect.coef_validation, 1)} pts (${d.weather_effect.n_validation} partidos).</li>
+          <li>Prueba (${d.weather_effect.test.games} partidos con lluvia): error absoluto del total ${fmt(d.weather_effect.test.mae_total_base, 1)} → ${fmt(d.weather_effect.test.mae_total_adj, 1)} pts (z = ${fmt(d.weather_effect.test.z, 2)}) → ${d.weather_effect.adopted ? "adoptado" : "no adoptado"}.</li>
+          <li>Nieve: ${d.weather_effect.snow.n} partidos, residuo ${sign(d.weather_effect.snow.mean_res, 1)} ± ${fmt(d.weather_effect.snow.se, 1)} pts → sin efecto medible, no se ajusta.</li>
+          <li>El ajuste se reparte igual entre ambos equipos: mueve el total, no el margen (un ajuste proporcional empeoró la probabilidad de victoria).</li>
+          <li>${esc(d.weather_effect.note)}</li></ul></div>` : ""}
       <div class="card section"><h2>Pronósticos en vivo (guardados antes del inicio)</h2>
         <div class="table-wrap"><table><thead><tr><th>Versión</th><th>Pronósticos guardados</th><th>Partidos</th><th>Finalizados</th><th>Acierto</th><th>Brier</th><th>Log-loss</th><th>MAE pts</th></tr></thead><tbody>
           ${Object.entries(ver).map(([k, x]) => `<tr><td>${esc(k)}</td><td>${x.forecasts}</td><td>${x.games}</td><td>${x.finished}</td><td>${pct(x.accuracy, 1)}</td><td>${fmt(x.brier, 4)}</td><td>${fmt(x.log_loss, 4)}</td><td>${fmt(x.mae_points, 2)}</td></tr>`).join("")}

@@ -125,6 +125,9 @@ Significancia: prueba pareada de log-loss por partido (|z| ≥ 1.96).
 - La probabilidad final combina deportivo y mercado con pesos ajustados en validación. En prueba equivale al mercado
   solo (z = +1.25 a favor del mercado) y mejora al deportivo con z = −1.81: no se presenta como superior al mercado.
 - El detector de sorpresas no mejoró a la probabilidad calibrada (log-loss 0.6206 vs 0.6164); se muestra sólo como contexto.
+- Clima: además de viento y frío, la lluvia baja el total ~6.7 ± 1.2 pts (112 partidos con lluvia según la descripción
+  del clima de nflverse). Estimado en validación, redujo el error del total en partidos con lluvia de prueba de 12.2 a
+  10.3 pts (z = −4.2). En vivo se aplica × probabilidad de precipitación del pronóstico; la nieve no mostró efecto.
 - Simulación por posesiones v2: equivalente a la original (Brier 0.2182 vs 0.2184), con cobertura del 80% de 84% (total) y 81% (margen).
 - Pestañas nuevas: **Radar de Underdogs**, **Inteligencia de Mercado**, **Auditoría de Predicciones**. Cada pronóstico
   muestra probabilidad deportiva, de mercado, final y de empate, índice de vulnerabilidad, escenarios, movimiento de
