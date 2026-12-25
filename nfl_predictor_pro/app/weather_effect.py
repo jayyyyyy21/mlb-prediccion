@@ -151,6 +151,8 @@ def adjustment(wx: dict, played: bool) -> dict | None:
                             "sin ajuste, la nieve no mostró efecto medible en los datos históricos."}
         return None
     total = ef["coef_total"] * p
+    if abs(total) < 0.1:  # probabilidad de lluvia despreciable: sin ajuste que mostrar
+        return None
     return {"p_rain": p, "points_each": total / 2, "total": total, "snow": False, "coef_total": ef["coef_total"],
             "coef_se": ef["coef_se"],
             "text": f"Lluvia {p:.0%} probable: total {total:+.1f} pts ({total / 2:+.1f} por equipo). "
